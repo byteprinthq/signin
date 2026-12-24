@@ -2,6 +2,8 @@
 
 People sign in to your panel with an account they already have: Zrzur, Google, GitHub, or a provider of your own.
 
+Made by [Zrzur](https://zrzur.com), part of [Byteprint](https://github.com/byteprinthq): extensions and a new look for Pterodactyl v2.
+
 ![The page Sign-in with four providers](art/page.webp)
 
 ## What you get
@@ -220,11 +222,14 @@ When Sign-in is installed again and finds such tables, everything in them starts
     tests/look.sh signin-look unit     tests/unit.php, what calculates and reads
     tests/look.sh signin-look clean    takes all of it away
 
-By Zrzur.
+## Made by Zrzur
+
+This is part of [Byteprint](https://github.com/byteprinthq), a volunteer project by [Zrzur](https://zrzur.com), the open-source group chat for friends and communities.
+Questions and wishes: the issues here, or the [Zrzur server](https://zrzur.cc/zrzur).
 
 ## Licence
 
-[PolyForm Perimeter 1.0.0](LICENSE). Copyright (c) 2026 Zrzur. In plain words (the licence itself is what counts):
+[PolyForm Perimeter 1.0.0](LICENSE). Copyright (c) 2026 [Zrzur](https://zrzur.com). In plain words (the licence itself is what counts):
 
 - You may use it for free, also on a panel you earn money with.
 - You may read the code, change it for yourself, and send changes back.
