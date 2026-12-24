@@ -1,0 +1,22 @@
+Logos of the providers
+
+The files in src/logos are the original logos of their owners. They are here only to name the service a person signs in
+with, are not covered by the licence of this extension, and mean no partnership or approval. Nobody may change them.
+They are part of the package; no browser loads them from anywhere else.
+
+zrzur.svg         The logo of Zrzur, as on zrzur.com.
+
+google.svg        The "G" of the sign-in button "Android + Web, dark" from the package signin-assets.zip at
+                  https://developers.google.com/identity/branding-guidelines (December 2026). The view is cut to the "G": the drawing
+                  of the button around it and the notes of the drawing program are left out, the "G" itself is untouched.
+                  Rules: standard colours only, never on another colour, always with a text such as "Continue with Google".
+                  The button of the sign-in page has the colours of Google's own dark and light button for that reason.
+                  Google is a trademark of Google LLC.
+
+github-white.svg  "GitHub_Invertocat_White.svg" and "GitHub_Invertocat_Black.svg" from the logo package at https://brand.github.com
+github-black.svg  (December 2026), unchanged. Rules: white or black only, whichever is easier to see; no effects, no changes.
+                  GitHub is a trademark of GitHub, Inc.
+
+OpenID Connect has no logo here on purpose: the OpenID Foundation lets only those with a licence use it (Trademark Usage
+Policy, 4 June 2026). OpenID is a trademark (registered in various countries) of the OpenID Foundation. OpenID Connect and
+OAuth 2 show a plain key, or the picture the owner chooses. Whoever chooses one needs the right to use it.

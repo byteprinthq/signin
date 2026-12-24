@@ -1,0 +1,21 @@
+{
+  "id": "signin",
+  "name": "Sign-in",
+  "version": "1.0.0",
+  "author": "Zrzur",
+  "license": "PolyForm-Perimeter-1.0.0",
+  "icon": "art/icon.png",
+  "description": "People sign in to the panel with an account they already have: Zrzur, Google, GitHub or your own OpenID Connect or OAuth 2 provider.",
+  "keywords": ["login", "oauth", "openid", "sso", "zrzur"],
+  "provider": "Signin\\SigninProvider",
+  "autoload": { "Signin\\": "php/" },
+  "requires": { "panel": "^2.0", "php": "^8.3", "sdk": "^2.0" },
+  "ui": {
+    "entry": "dist/client.js",
+    "mode": "native",
+    "prefix": "signin",
+    "screens": [
+      { "id": "providers", "area": "admin", "path": "signin", "nav": { "label": "Sign-in", "icon": "log-in", "order": 60 } }
+    ]
+  }
+}
