@@ -561,6 +561,7 @@ const parts = {
         is('an address, not the picture', true, /^\/extensions\/signin\/mark\/oidc\?[0-9a-f]{12}$/.test(one.mark));
         const got = await fetch(panel + one.mark);
         is('answered', [200, 'image/png', 'nosniff', dot], [got.status, got.headers.get('content-type'), got.headers.get('x-content-type-options'), Buffer.from(await got.arrayBuffer()).toString('base64')]);
+        is('for everybody, and without a cookie', [true, null], [/public/.test(got.headers.get('cache-control')), got.headers.get('set-cookie')]);
         is('on the sign-in page', true, (await new Browser().get('/auth/login')).text.includes(one.mark.replaceAll('/', '\\/')) || (await new Browser().get('/auth/login')).text.includes(one.mark));
         is('only its name in the log', false, JSON.stringify(await log('signin:provider.create')).includes(dot));
         for (const [name, bad] of Object.entries({ svg: `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64')}`, 'svg called png': `data:image/png;base64,${Buffer.from('<svg onload="alert(1)"/>').toString('base64')}`, address: 'https://evil.example/x.png', huge: `data:image/png;base64,${'A'.repeat(150000)}`, list: [mark] })) {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+
+- The picture of a provider comes without a session cookie. Before, a cache in front of the panel, shared by several people, was allowed to keep the picture together with the cookie. This could only matter where such a cache is in use and also keeps cookies; we know of nobody who was affected
+
 ## 1.0.1
 
 - Every page of the panel starts faster: the addresses of Sign-in are only read when somebody asks for them
