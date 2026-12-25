@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- Every page of the panel starts faster: the addresses of Sign-in are only read when somebody asks for them
+
 ## 1.0.0
 
 - Sign in with Zrzur, Google, GitHub, any OpenID Connect provider and plain OAuth 2

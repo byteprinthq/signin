@@ -31,9 +31,12 @@ final class SigninProvider extends ExtensionProvider
             RateLimiter::for($name, fn (Request $request): Limit => Limit::perMinute($times)->by($name.'|'.$request->ip()));
         }
         $this->registerSettings(new Shown($this->settings(), []));
-        $this->registerWebRoutes($this->extensionPath('routes', 'guest.php'));
-        $this->registerAuthenticatedWebRoutes($this->extensionPath('routes', 'person.php'));
-        $this->registerApiRoutes();
+        // Only for our own addresses: routes nobody asks for make every page of the panel slower.
+        if (OwnRoutes::needed($this->id())) {
+            $this->registerWebRoutes($this->extensionPath('routes', 'guest.php'));
+            $this->registerAuthenticatedWebRoutes($this->extensionPath('routes', 'person.php'));
+            $this->registerApiRoutes();
+        }
 
         Event::listen(DirectLogin::class, function (DirectLogin $event): void {
             rescue(fn () => People::entered($event->user));
