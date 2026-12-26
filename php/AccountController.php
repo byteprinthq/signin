@@ -26,6 +26,12 @@ final class AccountController
             ])->values(),
             'more' => Provider::query()->where('enabled', true)->whereNotIn('id', $links->pluck('provider_id'))->orderByRaw("kind = 'zrzur' desc")->orderBy('position')->orderBy('id')->get()
                 ->map(fn (Provider $provider): array => ['slug' => $provider->slug, 'label' => $provider->label, 'kind' => $provider->kind, 'mark' => $provider->markAddress()])->values(),
+            'passkeys' => [
+                'on' => Settings::passkeys(),
+                'mine' => Passkey::query()->where('user_id', $user->id)->orderBy('id')->get()->map(fn (Passkey $one): array => [
+                    'id' => $one->id, 'name' => $one->name, 'copied' => $one->copied, 'works' => $one->worksHere(), 'since' => $one->created_at?->toIso8601String(), 'used' => $one->last_used_at?->toIso8601String(),
+                ])->values(),
+            ],
             'bot' => Zrzur::hasBot(),
             'password' => People::hasPassword($user),
             'fresh' => People::isFresh($request->session()),
@@ -40,7 +46,7 @@ final class AccountController
         if (Link::query()->where('provider_id', $provider->id)->where('user_id', $user->id)->exists()) {
             throw new Problem('link_done', ['provider' => $provider->label], 409);
         }
-        $this->confirm($request, $user);
+        self::confirm($request, $user);
 
         return GuestController::leave($request, $provider, 'link', $user->id, '/account');
     }
@@ -48,15 +54,10 @@ final class AccountController
     public function unlink(Request $request, int $link): JsonResponse
     {
         $user = $request->user();
-        $this->confirm($request, $user, fn (): bool => Link::query()->where('user_id', $user->id)->whereKey($link)->exists() ?: abort(404));
+        self::confirm($request, $user, fn (): bool => Link::query()->where('user_id', $user->id)->whereKey($link)->exists() ?: abort(404));
         $gone = DB::transaction(function () use ($user, $link): Link {
-            // Everything of this person is held, so that two clicks cannot take the last two ways together.
-            $links = Link::query()->with('provider')->where('user_id', $user->id)->lockForUpdate()->get();
-            $one = $links->firstWhere('id', $link) ?? abort(404);
-            $others = $links->filter(fn (Link $other): bool => $other->id !== $one->id && $other->provider->enabled);
-            if ($others->isEmpty() && ! People::hasPassword($user)) {
-                throw new Problem('last_way', [], 409);
-            }
+            People::mustKeepAWay($user, link: $link);
+            $one = Link::query()->with('provider')->where('user_id', $user->id)->findOrFail($link);
             Gone::remember($one, 'unlinked');
 
             return $one;
@@ -70,13 +71,17 @@ final class AccountController
     public function unlinkAll(Request $request): JsonResponse
     {
         $user = $request->user();
-        $this->confirm($request, $user);
+        self::confirm($request, $user);
         if (! People::hasPassword($user)) {
             throw new Problem('last_way', [], 409);
         }
         foreach (Link::query()->with('provider')->where('user_id', $user->id)->get() as $link) {
             Gone::remember($link, 'unlinked');
             Activity::event('signin:unlink')->withRequestMetadata()->subject($user)->property(['provider' => $link->provider->label, 'name' => $link->name])->log();
+        }
+        foreach (Passkey::query()->where('user_id', $user->id)->get() as $passkey) {
+            $passkey->delete();
+            Activity::event('signin:passkey.delete')->withRequestMetadata()->subject($user)->property(['name' => $passkey->name])->log();
         }
 
         return new JsonResponse([], 204);
@@ -85,7 +90,9 @@ final class AccountController
     /** The person looked at what is linked and keeps it. */
     public function keep(Request $request): JsonResponse
     {
-        Link::query()->where('user_id', $request->user()->id)->update(['password_print' => hash('sha256', $request->user()->password)]);
+        foreach ([Link::class, Passkey::class] as $ways) {
+            $ways::query()->where('user_id', $request->user()->id)->update(['password_print' => hash('sha256', $request->user()->password)]);
+        }
 
         return new JsonResponse([], 204);
     }
@@ -109,8 +116,8 @@ final class AccountController
         return GuestController::leave($request, $provider, 'test', $request->user()->id, '/panel/signin');
     }
 
-    /** A new way in, or one less, needs the password, or that the person has just come in through a provider. */
-    private function confirm(Request $request, User $user, ?callable $first = null): void
+    /** A new way in, or one less, needs the password, or that the person has just come in through a provider or with a passkey. */
+    public static function confirm(Request $request, User $user, ?callable $first = null): void
     {
         $first && $first();
         if (People::isFresh($request->session())) {

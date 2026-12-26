@@ -17,6 +17,7 @@ final class Shown extends ExtensionSettingsDefinition
     {
         return [
             'above' => Settings::above(),
+            'passkeys' => Settings::passkeys(),
             'providers' => Provider::query()->where('enabled', true)->orderByDesc('main')->orderByRaw("kind = 'zrzur' desc")->orderBy('position')->orderBy('id')->get()
                 ->map(fn (Provider $provider): array => ['slug' => $provider->slug, 'label' => $provider->label, 'kind' => $provider->kind, 'main' => $provider->main, 'mark' => $provider->markAddress()])->all(),
         ];
@@ -25,12 +26,12 @@ final class Shown extends ExtensionSettingsDefinition
     /** @return array<string, 'boolean'|'array'> */
     public function frontendConfigTypes(): array
     {
-        return ['above' => 'boolean', 'providers' => 'array'];
+        return ['above' => 'boolean', 'passkeys' => 'boolean', 'providers' => 'array'];
     }
 
     /** @return list<string> */
     public function publicConfigKeys(): array
     {
-        return ['above', 'providers'];
+        return ['above', 'passkeys', 'providers'];
     }
 }

@@ -79,11 +79,11 @@
 }
 
 /* The close sign stands by itself, without a tile. It has the colour of the dialog, so that nothing shines through. */
-[data-ui='dialog']:has(.signin-box) [data-part='close'] {
+[role='dialog'][data-signin] [data-part='close'] {
     z-index: 3;
 }
 
-[data-ui='dialog']:has(.signin-box) [data-part='close'] button {
+[role='dialog'][data-signin] [data-part='close'] button {
     min-inline-size: 2.5rem;
     min-block-size: 2.5rem;
     border-color: transparent;
@@ -93,7 +93,7 @@
     transition: color 140ms ease-out;
 }
 
-[data-ui='dialog']:has(.signin-box) [data-part='close'] button:hover {
+[role='dialog'][data-signin] [data-part='close'] button:hover {
     color: var(--foreground);
 }
 
@@ -137,6 +137,8 @@ div:has(> :is(h2, p) > .signin-turn[dir='rtl']) {
 }
 
 .signin-door [data-part='label'] {
+    /* Not on a line of text, whose room below would push the name up. */
+    display: flex;
     inline-size: 100%;
 }
 

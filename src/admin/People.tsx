@@ -20,7 +20,8 @@ interface Gone {
     since: string;
 }
 
-export default function People({ provider, onClose }: { provider: Provider; onClose: () => void }) {
+/** The people linked with a provider, or without one, everybody who has a passkey. */
+export default function People({ provider, onClose }: { provider: Provider | null; onClose: () => void }) {
     const words = useWords();
     const { t } = words;
     const queries = useQueryClient();
@@ -32,17 +33,17 @@ export default function People({ provider, onClose }: { provider: Provider; onCl
         setSearch(text);
         setPage(1);
     }, 300);
-    const key = ['signin', 'people', provider.id];
+    const key = ['signin', 'people', provider?.id ?? 'passkeys'];
     const { data, error } = useQuery({
         queryKey: [...key, search, page],
-        queryFn: async () => (await http.get<{ total: number; pages: number; people: Person[] }>(`${admin}/providers/${provider.id}/people`, { params: { search, page } })).data,
+        queryFn: async () => (await http.get<{ total: number; pages: number; people: Person[] }>(provider ? `${admin}/providers/${provider.id}/people` : `${admin}/passkeys`, { params: { search, page } })).data,
         placeholderData: keepPreviousData,
     });
-    const { data: gone } = useQuery({ queryKey: [...key, 'gone'], queryFn: async () => (await http.get<{ gone: Gone[] }>(`${admin}/providers/${provider.id}/gone`)).data.gone });
+    const { data: gone } = useQuery({ queryKey: [...key, 'gone'], queryFn: async () => (await http.get<{ gone: Gone[] }>(`${admin}/providers/${provider?.id}/gone`)).data.gone, enabled: provider !== null });
 
     const unlink = async (person: Person) => {
         if (sure !== person.id) return setSure(person.id);
-        await run(`links/${person.id}`);
+        await run(`${provider ? 'links' : 'passkeys'}/${person.id}`);
     };
 
     const run = async (path: string) => {
@@ -56,7 +57,7 @@ export default function People({ provider, onClose }: { provider: Provider; onCl
     };
 
     return (
-        <Box open onClose={onClose} title={t('people.title', { provider: provider.label })}>
+        <Box open onClose={onClose} title={provider ? t('people.title', { provider: provider.label }) : t('people.passkeys')}>
             <div className='signin-people signin:mt-2 signin:flex signin:flex-col signin:gap-3'>
                 <Input type='search' aria-label={t('people.search')} placeholder={t('people.search')} onChange={(event) => look(event.target.value)} />
                 {error ? (
@@ -71,13 +72,13 @@ export default function People({ provider, onClose }: { provider: Provider; onCl
                             <li key={person.id} className='signin:flex signin:items-center signin:gap-3 signin:py-2'>
                                 <div className='signin:min-w-0 signin:flex-1'>
                                     <p className='signin:truncate signin:font-medium'>{person.username}</p>
-                                    <p className='signin:truncate signin:text-sm signin-quiet'>
-                                        {t('account.as', { name: person.name })} {person.used ? t('account.used', { when: words.ago(person.used) }) : t('account.unused')}
+                                    <p className='signin:break-words signin:text-sm signin-quiet'>
+                                        {t(provider ? 'account.as' : 'people.passkey', { name: person.name })} {person.used ? t('account.used', { when: words.ago(person.used) }) : t('account.unused')}
                                     </p>
                                     {sure === person.id && person.only && <p className='signin:text-sm'>{t('people.only')}</p>}
                                 </div>
                                 <Button isSecondary={sure !== person.id} color={sure === person.id ? 'red' : 'primary'} size='small' className={sure === person.id ? 'signin-red' : undefined} onClick={() => void unlink(person)} onBlur={() => setSure(undefined)}>
-                                    {t(sure === person.id ? 'people.sure' : 'account.unlink')}
+                                    {t(sure === person.id ? (provider ? 'people.sure' : 'people.passkey_sure') : provider ? 'account.unlink' : 'account.passkey_delete')}
                                 </Button>
                             </li>
                         ))}

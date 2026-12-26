@@ -22,6 +22,12 @@ final class Client
     /** @param array{state: string, verifier: string, nonce: string} $attempt */
     public function signInAddress(array $attempt): string
     {
+        if ($this->provider->kind === 'steam') {
+            $address = Steam::signInAddress($this->provider->address('home'), Provider::redirect($this->provider->slug), $attempt['state']);
+            Outside::check(Steam::endpoint($this->provider->address('home')));
+
+            return $address;
+        }
         $address = $this->endpoint('authorize');
         $query = http_build_query(array_filter([
             'client_id' => $this->provider->client_id,
@@ -32,6 +38,8 @@ final class Client
             'nonce' => $this->provider->speaksOpenId() ? $attempt['nonce'] : '',
             'code_challenge' => Attempts::challenge($attempt['verifier']),
             'code_challenge_method' => 'S256',
+            // Twitch puts only the bare number into its ID token unless it is asked for more.
+            'claims' => $this->provider->kind === 'twitch' ? json_encode(['id_token' => ['preferred_username' => null] + ($this->provider->wantsEmail() ? ['email' => null, 'email_verified' => null] : [])], JSON_THROW_ON_ERROR) : '',
         ], fn (string $value): bool => $value !== ''), encoding_type: PHP_QUERY_RFC3986);
 
         return $address.(str_contains($address, '?') ? '&' : '?').$query;
@@ -46,6 +54,36 @@ final class Client
 
         // Google leaves the https away in some of its answers and says so in its guide.
         return $this->provider->kind === 'google' ? ['https://accounts.google.com', 'accounts.google.com'] : [$this->document()['issuer']];
+    }
+
+    /** Is this the name the provider gives itself in the answer (RFC 9207)? */
+    public function isIssuer(string $issuer): bool
+    {
+        return $this->provider->kind === 'microsoft'
+            ? Microsoft::mayBe($this->provider->address('login'), $this->document()['issuer'], $issuer)
+            : in_array($issuer, $this->issuers(), true);
+    }
+
+    /** Steam's way: the answer stands in the address, and Steam says whether it is its own. */
+    public function steam(string $query, string $state): Identity
+    {
+        $home = $this->provider->address('home');
+        $fields = Steam::fields($query);
+        $person = Steam::read($fields, $home, Provider::redirect($this->provider->slug), $state, time());
+        // Never the same answer twice, whatever Steam would say to that.
+        if (! Cache::add('signin:steam:'.hash('sha256', $fields['response_nonce']), 1, 900)) {
+            throw new Problem('steam_old');
+        }
+        $address = Steam::endpoint($home);
+        $answer = $this->ask($address, fn (PendingRequest $request): Response => $request->withHeaders(['Accept' => 'text/plain'])->asForm()->post($address, Steam::question($fields)));
+        if (! $answer->successful()) {
+            throw new Problem('bad_status', ['address' => $address, 'status' => $answer->status()]);
+        }
+        if (! Steam::confirms($answer->body())) {
+            throw new Problem('steam_refused');
+        }
+
+        return new Identity($person, '', '', null, false);
     }
 
     /** Exchanges the code and asks who it is. The tokens are not kept. */
@@ -72,6 +110,9 @@ final class Client
      */
     public function examine(): array
     {
+        if ($this->provider->kind === 'steam') {
+            return $this->examineSteam();
+        }
         $found = [];
         $try = function (Closure $look) use (&$found): bool {
             try {
@@ -108,6 +149,22 @@ final class Client
         return $found;
     }
 
+    /** There is no client and nothing to register, so all there is to know is whether Steam is there and still names the address we use. */
+    private function examineSteam(): array
+    {
+        $home = $this->provider->address('home');
+        try {
+            $answer = $this->ask("$home/openid/", fn (PendingRequest $request): Response => $request->withHeaders(['Accept' => 'application/xrds+xml'])->get("$home/openid/"));
+            if (! $answer->successful() || ! str_contains($answer->body(), '<URI>'.Steam::endpoint($home).'</URI>')) {
+                throw new Problem('steam_changed', ['status' => $answer->status()]);
+            }
+        } catch (Problem $problem) {
+            return [['tone' => 'bad', 'why' => $problem->why, 'names' => $problem->names]];
+        }
+
+        return [['tone' => 'good', 'why' => 'found_steam', 'names' => []]];
+    }
+
     /** Offers a made up code. A provider that knows the client says the code is wrong; one that does not says the client is wrong. */
     private function probe(): array
     {
@@ -131,8 +188,8 @@ final class Client
     private function door(): array
     {
         $later = ['unsure', 'redirect_later', []];
-        // The page of these two answers everybody the same way until somebody has signed in.
-        if (in_array($this->provider->kind, ['zrzur', 'github'], true)) {
+        // The pages of the first two answer everybody the same way until somebody has signed in; Twitch does not write about "prompt".
+        if (in_array($this->provider->kind, ['zrzur', 'github', 'twitch'], true)) {
             return $later;
         }
         $address = $this->signInAddress(['state' => 'byteprint-check', 'verifier' => Attempts::random(), 'nonce' => Attempts::random()]);
@@ -164,6 +221,11 @@ final class Client
                 'redirect_uri_mismatch' => throw new Problem('redirect_refused', ['said' => $said]),
                 default => throw new Problem('door_refused', ['said' => $said]),
             };
+        }
+
+        // gitlab.com keeps programs away from its pages with a 403 of its own, which says nothing about us.
+        if ($this->provider->kind === 'gitlab' && $answer->status() === 403) {
+            return $later;
         }
 
         return in_array($answer->status(), [400, 401, 403, 404, 422], true) ? throw new Problem('door_refused', ['said' => $answer->status()]) : $later;
@@ -203,7 +265,7 @@ final class Client
         if ($answer->successful() && $error === null && is_array($data)) {
             return $data;
         }
-        $said = Problem::said(is_array($data) ? (is_scalar($data['error_description'] ?? null) ? html_entity_decode((string) $data['error_description'], ENT_QUOTES | ENT_HTML5) : $error) : '') ?: $answer->status();
+        $said = Problem::said(is_array($data) ? (is_scalar($data['error_description'] ?? null) ? html_entity_decode((string) $data['error_description'], ENT_QUOTES | ENT_HTML5) : $error ?? $data['message'] ?? '') : '') ?: $answer->status();
         throw match (true) {
             in_array($error, ['invalid_client', 'unauthorized_client', 'incorrect_client_credentials'], true), $error === null && $answer->status() === 401,
             // GitHub does not find a client it does not know.
@@ -267,7 +329,15 @@ final class Client
         if (! is_string($tokens['id_token'] ?? null)) {
             throw new Problem('no_id_token');
         }
-        $read = fn (array $keys): array => IdToken::read($tokens['id_token'], $keys, $this->issuers(), $this->provider->client_id, $nonce, time());
+        $microsoft = $this->provider->kind === 'microsoft';
+        $issuers = $this->issuers();
+        if ($microsoft) {
+            $said = IdToken::peek($tokens['id_token']);
+            $issuers = [Microsoft::expected($this->provider->address('login'), $this->provider->tenant(), $issuers[0], $said)];
+        }
+        $read = fn (array $keys): array => IdToken::read(
+            $tokens['id_token'], $microsoft ? Microsoft::keysFor($keys, $issuers[0], $said['tid']) : $keys, $issuers, $this->provider->client_id, $nonce, time(),
+        );
         try {
             $claims = $read($this->keys());
         } catch (Problem $problem) {
@@ -279,7 +349,9 @@ final class Client
             $claims = $read($this->keys());
         }
         $more = $claims;
-        $missing = ! isset($claims['name'], $claims['preferred_username']) || ($this->provider->wantsEmail() && ! isset($claims['email']));
+        // These two put all there is into the token, and what is not there is not known.
+        $whole = $microsoft || $this->provider->kind === 'twitch';
+        $missing = ! $whole && (! isset($claims['name'], $claims['preferred_username']) || ($this->provider->wantsEmail() && ! isset($claims['email'])));
         if ($missing && isset($this->document()['userinfo_endpoint'])) {
             $info = $this->json($this->document()['userinfo_endpoint'], $access);
             // Section 5.3.2: an answer about somebody else must not be used.
@@ -297,20 +369,26 @@ final class Client
             // Google only answers for its own addresses: gmail.com, and those of an organisation (hd).
             $verified = $verified && (str_ends_with($email, '@gmail.com') || (is_string($claims['hd'] ?? null) && str_ends_with($email, '@'.strtolower($claims['hd']))));
         }
+        if ($microsoft || Microsoft::speaksFor($issuers[0])) {
+            $verified = false;
+        }
         $username = self::text($more, 'preferred_username') ?: self::text($more, 'nickname');
 
-        return new Identity($claims['sub'], self::text($more, 'name') ?: $username ?: (string) $email, $username, $email, $verified);
+        return new Identity($microsoft ? Microsoft::person($claims) : $claims['sub'], self::text($more, 'name') ?: $username ?: (string) $email, $username, $email, $verified);
     }
 
     /** @return array<string, mixed> the provider's own description of itself */
     private function document(): array
     {
         return Cache::remember($this->cacheKey('document'), self::KEEP, function (): array {
-            $wanted = $this->provider->address('issuer');
+            $wanted = $this->provider->describedAt();
             $address = rtrim($wanted, '/').'/.well-known/openid-configuration';
             $document = $this->json($address);
             $issuer = is_string($document['issuer'] ?? null) ? $document['issuer'] : '';
-            if (rtrim($issuer, '/') !== rtrim($wanted, '/')) {
+            $same = $this->provider->kind === 'microsoft'
+                ? Microsoft::describes($this->provider->address('login'), $this->provider->tenant(), $issuer)
+                : rtrim($issuer, '/') === rtrim($wanted, '/');
+            if (! $same) {
                 throw new Problem('issuer_differs', ['said' => Problem::said($issuer) ?: '?', 'wanted' => $wanted]);
             }
             foreach (['authorization_endpoint', 'token_endpoint', 'jwks_uri'] as $name) {
@@ -425,6 +503,6 @@ final class Client
 
     private function cacheKey(string $what): string
     {
-        return "signin:$what:".hash('xxh128', $this->provider->id."\n".$this->provider->address('issuer').(string) $this->provider->updated_at);
+        return "signin:$what:".hash('xxh128', $this->provider->id."\n".$this->provider->describedAt().(string) $this->provider->updated_at);
     }
 }

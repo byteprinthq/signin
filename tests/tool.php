@@ -23,7 +23,7 @@ while (($line = fgets(STDIN)) !== false) {
         array_map('unlink', glob('/app/storage/logs/laravel-*.log'));
         DB::table('signin_accounts')->delete();
         DB::table('signin_links')->delete();
-        foreach (['signin_providers', 'signin_proven'] as $table) {
+        foreach (['signin_providers', 'signin_proven', 'signin_passkeys'] as $table) {
             Schema::hasTable($table) && DB::table($table)->delete();
         }
         Schema::dropIfExists('signin_tests_staff');
@@ -35,6 +35,8 @@ while (($line = fgets(STDIN)) !== false) {
             ]);
             $user->forceFill(['root_admin' => $admin, 'language' => 'en', 'email' => "$name@example.test", 'password' => Illuminate\Support\Facades\Hash::make('only-for-tests-1'), 'use_totp' => $name === 'theo', 'totp_secret' => $name === 'theo' ? Crypt::encrypt($secret) : null])->saveQuietly();
         }
+        // With Sign-up beside it nobody new comes in until its owner says so. The tests that ask about it change this themselves.
+        class_exists('Signup\\Options') && Pterodactyl\Facades\Extensions::settings('signup')->set('options', ['way' => 'open'] + Signup\Options::all());
         Cache::flush();
 
         return true;
@@ -70,7 +72,9 @@ while (($line = fgets(STDIN)) !== false) {
             Schema::create('staff_members', fn ($table) => $table->unsignedInteger('user_id'));
             Schema::create('signin_tests_staff', fn ($table) => $table->id());
         }
-        $asked['on'] ? DB::table('staff_members')->insert(['user_id' => $user]) : DB::table('staff_members')->where('user_id', $user)->delete();
+        // The real table wants a role.
+        $role = Schema::hasTable('staff_roles') ? ['role_id' => DB::table('staff_roles')->value('id') ?? DB::table('staff_roles')->insertGetId(['name' => 'Tests', 'color' => 'blue', 'rights' => '[]', 'limits' => '[]'])] : [];
+        $asked['on'] ? DB::table('staff_members')->insert(['user_id' => $user] + $role) : DB::table('staff_members')->where('user_id', $user)->delete();
         if (! $asked['on'] && Schema::hasTable('signin_tests_staff')) {
             Schema::drop('staff_members');
             Schema::drop('signin_tests_staff');
@@ -111,6 +115,12 @@ while (($line = fgets(STDIN)) !== false) {
 
         return [Schema::hasTable('signin_gone'), Schema::hasTable('signin_proven'), Schema::hasColumn('signin_links', 'password_print'), count(Schema::getForeignKeys('signin_links')), DB::table('signin_links')->count()];
     })(),
+    'passkeys' => (function () use ($asked): bool {
+        Signin\Settings::setPasskeys($asked['on']);
+
+        return Signin\Settings::passkeys();
+    })(),
+    'leave' => User::query()->where('username', $asked['username'])->firstOrFail()->delete(),
     'totp' => app(Google2FA::class)->getCurrentOtp($secret),
     'rows' => DB::select($asked['sql'], $asked['with'] ?? []),
     'run' => DB::affectingStatement($asked['sql'], $asked['with'] ?? []),

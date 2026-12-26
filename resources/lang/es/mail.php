@@ -15,4 +15,8 @@ return [
     'confirm_subject' => 'Confirma una nueva forma de entrar en :panel',
     'confirm_text' => 'Alguien entra en :panel con :provider y quiere vincularlo con tu cuenta. Escribe allí este código junto con tu contraseña de :panel:',
     'confirm_end' => 'Vale 15 minutos. Si no fuiste tú, no hagas nada y no des el código a nadie.',
+    'passkey_subject' => 'Una llave de acceso ya puede abrir tu cuenta',
+    'passkey_text' => 'Se añadió una llave de acceso a tu cuenta en :panel. Quien pueda desbloquear el dispositivo donde está puede entrar como tú.',
+    'passkey_button' => 'Ver mi cuenta',
+    'passkey_end' => 'Si no fuiste tú, quítala allí y cambia tu contraseña.',
 ];

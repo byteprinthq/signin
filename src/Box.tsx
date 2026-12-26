@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react';
 import { Alert, Dialog } from '@pterodactyl/sdk';
+import { mark } from './marked';
 import { useWords } from './words';
 
 /** The panel's dialog, with classes of our own around what we put into it, so our styles never reach the dialogs of others. */
@@ -22,7 +23,9 @@ export default function Box({ title, description, children, ...rest }: Component
                 )
             }
         >
-            <div dir={dir} className='signin-box'>{children}</div>
+            <div ref={mark} dir={dir} className='signin-box'>
+                {children}
+            </div>
         </Dialog>
     );
 }

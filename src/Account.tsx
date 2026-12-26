@@ -4,7 +4,8 @@ import { Alert, Button, Card, http, Input, Spinner, toast } from '@pterodactyl/s
 import Box, { Foot } from './Box';
 import { cameBack, explain, forgetReturn, leave, open, problemOf, sentence, soon } from './api';
 import Field, { useFirstWrong } from './Field';
-import Mark from './Mark';
+import Mark, { PasskeyMark } from './Mark';
+import { add, canPasskey, refusal, thisDevice } from './passkey';
 import type { Door } from './shown';
 import { useWords } from './words';
 
@@ -16,9 +17,21 @@ interface Linked extends Door {
     used: string | null;
 }
 
+interface Passkey {
+    id: number;
+    name: string;
+    /** The maker of the device has a copy, so it is on the person's other devices too. */
+    copied: boolean;
+    /** False when the panel had another address when it was made. */
+    works: boolean;
+    since: string;
+    used: string | null;
+}
+
 interface Mine {
     links: Linked[];
     more: Door[];
+    passkeys: { on: boolean; mine: Passkey[] };
     /** Zrzur Bot is here too, and knows people by the same link. */
     bot: boolean;
     password: boolean;
@@ -26,7 +39,7 @@ interface Mine {
     changed: boolean;
 }
 
-type Task = { do: 'link'; door: Door } | { do: 'unlink'; door: Linked } | { do: 'unlink_all' };
+type Task = { do: 'link'; door: Door } | { do: 'unlink'; door: Linked } | { do: 'unlink_all' } | { do: 'passkey_add' } | { do: 'passkey_delete'; passkey: Passkey };
 
 const useMine = () => useQuery({ queryKey: ['signin', 'account'], queryFn: async () => (await http.get<Mine>(`${open}/account`)).data });
 
@@ -94,7 +107,7 @@ export default function Account() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [ready]);
 
-    if (!ready || (data && !data.links.length && !data.more.length)) return null;
+    if (!ready || (data && !data.links.length && !data.more.length && !data.passkeys.on && !data.passkeys.mine.length)) return null;
 
     const keep = async () => {
         try {
@@ -180,6 +193,37 @@ export default function Account() {
                                 </li>
                             );
                         })}
+                        {data.passkeys.mine.map((passkey) => (
+                            <li key={`passkey-${passkey.id}`} className='signin-way signin-way-passkey signin:flex signin:min-h-16 signin:items-center signin:gap-3 signin:py-3'>
+                                <PasskeyMark />
+                                <div className='signin:min-w-0 signin:flex-1'>
+                                    <p className='signin:truncate signin:font-medium'>
+                                        <bdi>{passkey.name}</bdi>
+                                    </p>
+                                    <p className='signin:text-sm signin:wrap-anywhere signin-quiet'>
+                                        {t(!passkey.works ? 'account.passkey_moved' : passkey.copied ? 'account.passkey_copied' : 'account.passkey_here')}{' '}
+                                        {!passkey.works ? '' : !data.passkeys.on ? t('account.off') : passkey.used ? t('account.used', { when: words.ago(passkey.used) }) : t('account.unused')}
+                                    </p>
+                                </div>
+                                <Button isSecondary size='small' className='signin:min-h-10 signin:shrink-0' aria-label={t('account.passkey_delete_one', { name: passkey.name })} onClick={() => setTask({ do: 'passkey_delete', passkey })}>
+                                    {t('account.passkey_delete')}
+                                </Button>
+                            </li>
+                        ))}
+                        {data.passkeys.on && (
+                            <li className='signin-way signin-way-passkey signin:flex signin:min-h-16 signin:items-center signin:gap-3 signin:py-3'>
+                                <PasskeyMark />
+                                <div className='signin:min-w-0 signin:flex-1'>
+                                    <p className='signin:font-medium'>{t('account.passkey')}</p>
+                                    <p className='signin:text-sm signin-quiet'>{t(canPasskey() ? 'account.passkey_about' : 'account.passkey_cannot')}</p>
+                                </div>
+                                {canPasskey() && (
+                                    <Button isSecondary size='small' className='signin:min-h-10 signin:shrink-0' aria-label={t('account.passkey_add')} onClick={() => setTask({ do: 'passkey_add' })}>
+                                        {t('account.add')}
+                                    </Button>
+                                )}
+                            </li>
+                        )}
                     </ul>
                 </>
             )}
@@ -194,6 +238,8 @@ export default function Account() {
                     onDone={() => {
                         setTask(undefined);
                         if (task.do === 'unlink') toast.success(t('account.unlinked', { provider: task.door.label }));
+                        if (task.do === 'passkey_add') toast.success(t('account.passkey_added'));
+                        if (task.do === 'passkey_delete') toast.success(t('account.passkey_deleted', { name: task.passkey.name }));
                         void queries.invalidateQueries({ queryKey: ['signin', 'account'] });
                     }}
                 />
@@ -213,9 +259,12 @@ function Confirm({ task, fresh, hasPassword, bot, onClose, onDone }: { task: Tas
     const [wrong, setWrong] = useState<{ password?: string }>({});
     const [problem, setProblem] = useState<string>();
     const form = useFirstWrong(wrong);
-    const names = { provider: task.do === 'unlink_all' ? '' : task.door.label };
+    const door = 'door' in task ? task.door : null;
+    const names = { provider: door?.label ?? '', name: task.do === 'passkey_delete' ? task.passkey.name : '' };
+    const [name, setName] = useState(thisDevice);
+    const gives = task.do === 'link' || task.do === 'passkey_add';
     // The title says what the button said.
-    const title = task.do === 'link' && task.door.kind === 'zrzur' ? t('account.connect', names) : t(`account.${task.do}_title` as string, names);
+    const title = task.do === 'link' && door?.kind === 'zrzur' ? t('account.connect', names) : t(`account.${task.do}_title` as string, names);
 
     const submit = async (event: FormEvent) => {
         event.preventDefault();
@@ -227,13 +276,16 @@ function Confirm({ task, fresh, hasPassword, bot, onClose, onDone }: { task: Tas
         const body = ask ? { password } : {};
         try {
             if (task.do === 'link') await leave(`/account/link/${task.door.slug}`, body);
+            else if (task.do === 'passkey_add') await add(name.trim(), body);
+            else if (task.do === 'passkey_delete') await http.delete(`${open}/account/passkeys/${task.passkey.id}`, { data: body, ...soon });
             else await http.delete(`${open}/account/links${task.do === 'unlink' ? `/${task.door.id}` : ''}`, { data: body, ...soon });
             onDone();
         } catch (error) {
             const why = problemOf(error);
+            const refused = refusal(error);
             if (why === 'need_password') setAsk(true);
             if (why === 'need_password' || why === 'wrong_password') setWrong({ password: explain(words, error) });
-            else setProblem(explain(words, error));
+            else setProblem(refused ? t(refused === 'passkey.nothing' ? 'account.passkey_none' : refused) : explain(words, error));
             setBusy(false);
         }
     };
@@ -241,7 +293,14 @@ function Confirm({ task, fresh, hasPassword, bot, onClose, onDone }: { task: Tas
     return (
         <Box open onClose={onClose} title={title} description={t(`account.${task.do}_text` as string, names)}>
             <form ref={form} noValidate onSubmit={(event) => void submit(event)} className='signin-confirm'>
-                {bot && task.do !== 'unlink_all' && task.door.kind === 'zrzur' && <p className='signin:mt-3 signin:text-sm'>{t(task.do === 'link' ? 'account.zrzur_starts' : 'account.zrzur_stops')}</p>}
+                {bot && door?.kind === 'zrzur' && <p className='signin:mt-3 signin:text-sm'>{t(task.do === 'link' ? 'account.zrzur_starts' : 'account.zrzur_stops')}</p>}
+                {task.do === 'passkey_add' && (
+                    <div className='signin:mt-4'>
+                        <Field label={t('account.passkey_name')} help={t('account.passkey_name_text')}>
+                            {(wiring) => <Input {...wiring} value={name} maxLength={60} autoComplete='off' onChange={(event) => setName(event.target.value)} autoFocus={!ask} />}
+                        </Field>
+                    </div>
+                )}
                 {ask && (
                     <div className='signin:mt-4'>
                         <Field label={t('account.password')} help={hasPassword ? undefined : t('account.come_again')} problem={wrong.password}>
@@ -253,7 +312,7 @@ function Confirm({ task, fresh, hasPassword, bot, onClose, onDone }: { task: Tas
                     <Button isSecondary onClick={onClose}>
                         {t('cancel')}
                     </Button>
-                    <Button type='submit' color={task.do === 'link' ? 'primary' : 'red'} isLoading={busy} className={task.do === 'link' ? undefined : 'signin-red'}>
+                    <Button type='submit' color={gives ? 'primary' : 'red'} isLoading={busy} className={gives ? undefined : 'signin-red'}>
                         {t(task.do === 'link' ? 'account.link_go' : `account.${task.do}`, names)}
                     </Button>
                 </Foot>

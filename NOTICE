@@ -17,6 +17,21 @@ github-white.svg  "GitHub_Invertocat_White.svg" and "GitHub_Invertocat_Black.svg
 github-black.svg  (December 2026), unchanged. Rules: white or black only, whichever is easier to see; no effects, no changes.
                   GitHub is a trademark of GitHub, Inc.
 
+microsoft.svg     "ms-symbollockup_mssymbol_19.svg" from
+                  https://learn.microsoft.com/en-us/entra/identity-platform/howto-add-branding-in-apps (December 2026), unchanged.
+                  Microsoft is a trademark of the Microsoft group of companies.
+
+gitlab.svg        "gitlab-logo-500-rgb.svg" from https://about.gitlab.com/images/press/gitlab-logo-500-rgb.svg (December 2026). Only the
+                  view is cut to the drawing. GITLAB is a trademark of GitLab Inc.
+
+twitch.svg        "glitch_flat_purple.svg" from the package Twitch-Brand.zip at https://brand.twitch.com (December 2026), unchanged.
+                  TWITCH and the Glitch logo are trademarks of Twitch Interactive, Inc. or its affiliates.
+
+steam-white.svg   The symbol from "steam_brandAssets.eps", which https://partner.steamgames.com/doc/marketing/branding offers (December 2026),
+steam-black.svg   written as SVG; the shape is untouched. White or black, whichever is easier to see.
+                  ©2026 Valve Corporation. Steam and the Steam logo are trademarks and/or registered trademarks of Valve Corporation in
+                  the U.S. and/or other countries.
+
 OpenID Connect has no logo here on purpose: the OpenID Foundation lets only those with a licence use it (Trademark Usage
 Policy, 4 June 2026). OpenID is a trademark (registered in various countries) of the OpenID Foundation. OpenID Connect and
 OAuth 2 show a plain key, or the picture the owner chooses. Whoever chooses one needs the right to use it.

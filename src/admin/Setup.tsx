@@ -11,15 +11,26 @@ import Findings, { type Finding } from './Findings';
 import Picture from './Picture';
 import Redirect from './Redirect';
 
-const kinds: Kind[] = ['zrzur', 'google', 'github', 'oidc', 'oauth'];
-const names: Record<Kind, string> = { zrzur: 'Zrzur', google: 'Google', github: 'GitHub', oidc: 'OpenID Connect', oauth: 'OAuth 2' };
+const kinds: Kind[] = ['zrzur', 'google', 'microsoft', 'github', 'gitlab', 'twitch', 'steam', 'oidc', 'oauth'];
+const names: Record<Kind, string> = { zrzur: 'Zrzur', google: 'Google', microsoft: 'Microsoft', github: 'GitHub', gitlab: 'GitLab', twitch: 'Twitch', steam: 'Steam', oidc: 'OpenID Connect', oauth: 'OAuth 2' };
 
 /** Where the provider hands out its keys. Your own provider has no address we could know. */
 const keys: Partial<Record<Kind, string>> = {
     zrzur: 'https://app.zrzur.com/developers',
     google: 'https://console.developers.google.com/auth/clients',
+    microsoft: 'https://entra.microsoft.com',
     github: 'https://github.com/settings/developers',
+    gitlab: 'https://gitlab.com/-/user_settings/applications',
+    twitch: 'https://dev.twitch.tv/console',
 };
+
+/** Of these an address of one's own can be used instead of the known one, behind a switch. */
+const ownable = (kind: Kind) => kind === 'zrzur' || kind === 'gitlab';
+
+/** These say nothing about whose an e-mail address is: PHP never recognises anybody by one from there. */
+const vouches = (kind: Kind) => kind !== 'zrzur' && kind !== 'microsoft' && kind !== 'steam';
+
+const secretMaybe = (kind: Kind) => kind === 'zrzur' || kind === 'oidc';
 
 /** The boxes for addresses, and what they are filled with when nothing is given. */
 const boxes: Partial<Record<Kind, { name: string; hint: string; needed: boolean }[]>> = {
@@ -27,6 +38,7 @@ const boxes: Partial<Record<Kind, { name: string; hint: string; needed: boolean 
         { name: 'app', hint: 'https://app.zrzur.com', needed: false },
         { name: 'api', hint: 'https://api.zrzur.com', needed: false },
     ],
+    gitlab: [{ name: 'issuer', hint: 'https://gitlab.example.com', needed: true }],
     oidc: [{ name: 'issuer', hint: 'https://login.example.com/realms/main', needed: true }],
     oauth: [
         { name: 'authorize', hint: 'https://shop.example.com/oauth/authorize', needed: true },
@@ -37,6 +49,9 @@ const boxes: Partial<Record<Kind, { name: string; hint: string; needed: boolean 
 
 /** For these we have no logo, so the owner may give one. */
 const takesPicture = (kind: Kind) => kind === 'oidc' || kind === 'oauth';
+
+/** Whom Microsoft lets in, in its own words for the address. The first is what counts when nothing is said. */
+const audiences = ['common', 'organizations', 'consumers'];
 
 const steps = ['kind', 'keys', 'people', 'check'] as const;
 
@@ -136,8 +151,10 @@ function Keys({ kind, provider, onSaved, onClose }: { kind: Kind; provider: Prov
     const [secret, setSecret] = useState('');
     const [addresses, setAddresses] = useState<Record<string, string>>(provider?.addresses ?? {});
     const [fields, setFields] = useState<Record<string, string>>(provider?.fields ?? { id: 'id', name: 'name', email: 'email', verified: '', scopes: '' });
-    const [own, setOwn] = useState(kind !== 'zrzur' || Object.keys(provider?.addresses ?? {}).length > 0);
+    const [own, setOwn] = useState(!ownable(kind) || Object.keys(provider?.addresses ?? {}).length > 0);
     const [mark, setMark] = useState(provider?.mark ?? null);
+    // Microsoft: one organisation, named by its ID or its domain, instead of one of the three kinds of accounts.
+    const [one, setOne] = useState(!['', ...audiences].includes(provider?.fields['tenant'] ?? ''));
     const [busy, setBusy] = useState<'check' | 'save'>();
     const [lines, setLines] = useState<Finding[]>();
     const [wrong, setWrong] = useState<Record<string, string>>({});
@@ -157,17 +174,18 @@ function Keys({ kind, provider, onSaved, onClose }: { kind: Kind; provider: Prov
         gcTime: 0,
     });
     const redirect = provider?.redirect ?? next?.redirect;
-    // A Zrzur of the owner's own hands out its keys itself.
-    const home = kind === 'zrzur' && own ? (addresses['app'] ?? '').trim().replace(/\/+$/, '') : '';
-    const page = /^https?:\/\/./.test(home) ? `${home}/developers` : keys[kind];
+    // A Zrzur or GitLab of the owner's own hands out its keys itself.
+    const home = ownable(kind) && own ? (addresses[kind === 'zrzur' ? 'app' : 'issuer'] ?? '').trim().replace(/\/+$/, '') : '';
+    const page = /^https?:\/\/./.test(home) ? `${home}${kind === 'zrzur' ? '/developers' : '/-/user_settings/applications'}` : keys[kind];
 
     /** Both buttons send the same form: "Check" asks the provider with it, "Save" keeps it. */
     const send = async (what: 'check' | 'save') => {
         if (busy) return;
         setProblem(undefined);
         setLines(undefined);
-        const secretNeeded = !provider?.has_secret && kind !== 'zrzur' && kind !== 'oidc';
-        const needed: Record<string, string> = { client_id: client, label, ...(secretNeeded && { client_secret: secret }), ...(kind === 'oauth' && { 'fields.id': fields['id'] ?? '' }) };
+        const keyless = kind === 'steam';
+        const secretNeeded = !provider?.has_secret && !keyless && !secretMaybe(kind);
+        const needed: Record<string, string> = { ...(!keyless && { client_id: client }), label, ...(kind === 'microsoft' && one && { 'fields.tenant': fields['tenant'] ?? '' }), ...(secretNeeded && { client_secret: secret }), ...(kind === 'oauth' && { 'fields.id': fields['id'] ?? '' }) };
         for (const box of (own && boxes[kind]) || []) if (box.needed) needed[`addresses.${box.name}`] = addresses[box.name] ?? '';
         const empty = Object.entries(needed).filter(([, value]) => !value.trim());
         setWrong(Object.fromEntries(empty.map(([name]) => [name, t('wrong.needed')])));
@@ -175,10 +193,10 @@ function Keys({ kind, provider, onSaved, onClose }: { kind: Kind; provider: Prov
         setBusy(what);
         const body = {
             label: label.trim(),
-            client_id: client.trim(),
-            client_secret: secret.trim(),
+            ...(!keyless && { client_id: client.trim(), client_secret: secret.trim() }),
             ...(boxes[kind] && { addresses: own ? Object.fromEntries(Object.entries(addresses).map(([name, value]) => [name, value.trim()])) : {} }),
             ...(kind === 'oauth' && { fields }),
+            ...(kind === 'microsoft' && { fields: { tenant: (fields['tenant'] ?? '').trim() } }),
             // A picture that is already there comes back as an address, and is not sent again.
             ...(takesPicture(kind) && mark !== (provider?.mark ?? null) && { mark }),
             ...(!provider && { kind, slug: next?.slug, draft: next?.draft }),
@@ -210,16 +228,20 @@ function Keys({ kind, provider, onSaved, onClose }: { kind: Kind; provider: Prov
                         {t('setup.open_keys', { provider: names[kind] })}
                     </a>
                 )}
-                <ol className='signin-how signin:list-decimal signin:space-y-1 signin:ps-5 signin:text-sm'>
-                    {[1, 2, 3].map((number) => (
-                        <li key={number}>{t(`how.${kind}_${number}` as string)}</li>
-                    ))}
-                </ol>
+                {kind === 'steam' ? (
+                    <p className='signin-how signin:text-sm'>{t('how.steam')}</p>
+                ) : (
+                    <ol className='signin-how signin:list-decimal signin:space-y-1 signin:ps-5 signin:text-sm'>
+                        {[1, 2, 3].map((number) => (
+                            <li key={number}>{t(`how.${kind}_${number}` as string)}</li>
+                        ))}
+                    </ol>
+                )}
             </div>
             <Redirect kind={kind} address={redirect} problem={noNext} onAgain={() => void refetch()} />
             {own &&
                 boxes[kind]?.map(({ name, hint }) => (
-                    <Field key={name} label={t(`address.${name}` as string)} help={kind === 'oidc' ? t('address.issuer_text') : undefined} problem={wrong[`addresses.${name}`]}>
+                    <Field key={name} label={t(`address.${kind === 'gitlab' ? 'gitlab' : name}` as string)} help={kind === 'oidc' ? t('address.issuer_text') : undefined} problem={wrong[`addresses.${name}`]}>
                         {(wiring) => (
                             <Input
                                 {...wiring}
@@ -233,31 +255,56 @@ function Keys({ kind, provider, onSaved, onClose }: { kind: Kind; provider: Prov
                         )}
                     </Field>
                 ))}
-            <Field label={t('setup.client')} problem={wrong['client_id']}>
-                {(wiring) => <Input {...wiring} dir='ltr' value={client} maxLength={300} autoComplete='off' onChange={(event) => setClient(event.target.value)} />}
-            </Field>
-            <Field
-                label={t('setup.secret')}
-                help={provider?.has_secret ? t('setup.secret_kept') : kind === 'zrzur' || kind === 'oidc' ? t('setup.secret_maybe') : t('setup.secret_text')}
-                problem={wrong['client_secret']}
-            >
-                {(wiring) => (
-                    <Input
-                        {...wiring}
-                        type='password'
-                        dir='ltr'
-                        value={secret}
-                        autoComplete='new-password'
-                        maxLength={1000}
-                        onChange={(event) => setSecret(event.target.value)}
-                    />
-                )}
-            </Field>
+            {kind === 'microsoft' && (
+                <Field label={t('tenant.label')} help={t('tenant.text')}>
+                    {({ id }) => (
+                        <Select
+                            id={id}
+                            value={one ? 'one' : fields['tenant'] || 'common'}
+                            options={[...audiences, 'one'].map((value) => ({ value, label: t(`tenant.${value}` as string) }))}
+                            onChange={(value) => {
+                                setOne(value === 'one');
+                                setFields({ ...fields, tenant: value === 'one' ? '' : String(value) });
+                                setLines(undefined);
+                            }}
+                        />
+                    )}
+                </Field>
+            )}
+            {kind === 'microsoft' && one && (
+                <Field label={t('tenant.id')} help={t('tenant.id_text')} problem={wrong['fields.tenant']}>
+                    {(wiring) => <Input {...wiring} dir='ltr' value={fields['tenant'] ?? ''} maxLength={200} autoComplete='off' onChange={(event) => setFields({ ...fields, tenant: event.target.value })} />}
+                </Field>
+            )}
+            {kind !== 'steam' && (
+                <>
+                    <Field label={t('setup.client')} problem={wrong['client_id']}>
+                        {(wiring) => <Input {...wiring} dir='ltr' value={client} maxLength={300} autoComplete='off' onChange={(event) => setClient(event.target.value)} />}
+                    </Field>
+                    <Field
+                        label={t('setup.secret')}
+                        help={provider?.has_secret ? t('setup.secret_kept') : secretMaybe(kind) ? t('setup.secret_maybe') : t('setup.secret_text')}
+                        problem={wrong['client_secret']}
+                    >
+                        {(wiring) => (
+                            <Input
+                                {...wiring}
+                                type='password'
+                                dir='ltr'
+                                value={secret}
+                                autoComplete='new-password'
+                                maxLength={1000}
+                                onChange={(event) => setSecret(event.target.value)}
+                            />
+                        )}
+                    </Field>
+                </>
+            )}
             <Field label={t('setup.label')} help={t('setup.label_text')} problem={wrong['label']}>
                 {(wiring) => <Input {...wiring} value={label} maxLength={40} onChange={(event) => setLabel(event.target.value)} />}
             </Field>
             {takesPicture(kind) && <Picture kind={kind} value={mark} problem={wrong['mark']} onChange={setMark} />}
-            {kind === 'zrzur' && <Switch checked={own} onChange={setOwn} label={t('setup.own_zrzur')} />}
+            {ownable(kind) && <Switch checked={own} onChange={setOwn} label={t(`setup.own_${kind}` as string)} />}
             {kind === 'oauth' && (
                 <fieldset className='signin-fields signin:grid signin:gap-4 signin:sm:grid-cols-2'>
                     <legend className='signin:mb-2 signin:text-sm signin-quiet'>{t('field.about')}</legend>
@@ -326,7 +373,7 @@ function Who({ provider, signup, onSaved, onBack }: { provider: Provider; signup
     return (
         <form onSubmit={(event) => void submit(event)} ref={form} noValidate className='signin-who signin:flex signin:flex-col signin:gap-5'>
             <p className='signin:text-sm signin-quiet'>{t('who.always')}</p>
-            {provider.kind !== 'zrzur' && (
+            {vouches(provider.kind) ? (
                 <div>
                     <Switch checked={rules.link_by_email} onChange={(link_by_email) => set({ link_by_email })} label={t('who.email')} description={t('who.email_text')} />
                     {rules.link_by_email && (
@@ -335,8 +382,15 @@ function Who({ provider, signup, onSaved, onBack }: { provider: Provider; signup
                         </Alert>
                     )}
                 </div>
+            ) : (
+                provider.kind !== 'zrzur' && <p className='signin-why signin:text-sm'>{t(`who.email_${provider.kind}` as string)}</p>
             )}
-            <Switch checked={rules.create} onChange={(create) => set({ create })} label={t('who.create')} description={t(provider.kind === 'zrzur' ? 'who.create_zrzur' : 'who.create_text')} />
+            <Switch
+                checked={rules.create}
+                onChange={(create) => set({ create })}
+                label={t('who.create')}
+                description={t(vouches(provider.kind) ? 'who.create_text' : provider.kind === 'zrzur' ? 'who.create_zrzur' : 'who.create_code', { provider: names[provider.kind] })}
+            />
             {rules.create && (
                 <div className='signin-step signin:flex signin:flex-col signin:gap-4'>
                     <Alert type={signup === 'open' || signup === 'domains' ? 'info' : 'warning'} className='signin-note signin-calm signin-signup'>
@@ -346,9 +400,10 @@ function Who({ provider, signup, onSaved, onBack }: { provider: Provider; signup
                         {({ id }) => (
                             <Select
                                 id={id}
-                                value={rules.name}
+                                // Steam gives no name.
+                                value={provider.kind === 'steam' && rules.name === 'provider' ? 'neutral' : rules.name}
                                 options={[
-                                    { value: 'provider', label: t('who.name_provider') },
+                                    ...(provider.kind === 'steam' ? [] : [{ value: 'provider', label: t('who.name_provider') }]),
                                     { value: 'email', label: t('who.name_email') },
                                     { value: 'neutral', label: t('who.name_neutral') },
                                 ]}
@@ -363,12 +418,12 @@ function Who({ provider, signup, onSaved, onBack }: { provider: Provider; signup
                     {(wiring) => <TextArea {...wiring} dir='ltr' rows={2} value={servers} onChange={(event) => setServers(event.target.value)} />}
                 </Field>
             )}
-            {(provider.kind !== 'zrzur' || rules.create || domains.trim() !== '') && (
+            {(vouches(provider.kind) || rules.create || domains.trim() !== '') && (
                 <Field label={t('who.domains')} help={t('who.domains_text')} problem={wrongIn('domains')}>
                     {(wiring) => <TextArea {...wiring} dir='ltr' rows={2} value={domains} placeholder='example.com' onChange={(event) => setDomains(event.target.value)} />}
                 </Field>
             )}
-            {(domains.trim() !== '' || servers.trim() !== '') && (
+            {((vouches(provider.kind) && domains.trim() !== '') || servers.trim() !== '') && (
                 <div className='signin-step'>
                     <Switch checked={rules.again} onChange={(again) => set({ again })} label={t('who.again')} description={t('who.again_text')} />
                 </div>

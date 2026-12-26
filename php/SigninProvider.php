@@ -53,9 +53,9 @@ final class SigninProvider extends ExtensionProvider
 
     private static function forgetEverything(): void
     {
-        foreach (['signin_gone', 'signin_proven', 'signin_accounts', 'signin_links', 'signin_providers'] as $table) {
+        foreach (['signin_passkeys', 'signin_gone', 'signin_proven', 'signin_accounts', 'signin_links', 'signin_providers'] as $table) {
             Schema::dropIfExists($table);
         }
-        DB::table('migrations')->whereIn('migration', ['2026_12_23_000000_create_signin_tables', '2026_12_23_100000_add_mark_to_signin_providers', '2026_12_23_110000_add_zrzur_to_signin_links', '2026_12_23_120000_complete_signin_tables'])->delete();
+        DB::table('migrations')->whereIn('migration', ['2026_12_23_000000_create_signin_tables', '2026_12_23_100000_add_mark_to_signin_providers', '2026_12_23_110000_add_zrzur_to_signin_links', '2026_12_23_120000_complete_signin_tables', '2026_12_26_000000_create_signin_passkeys', '2026_12_26_100000_add_home_to_signin_passkeys'])->delete();
     }
 }

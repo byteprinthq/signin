@@ -51,21 +51,24 @@ export default function Redirect({ kind, address, problem, onAgain }: { kind: Ki
 
     return (
         <>
-            <Field label={label} help={t('setup.redirect_text')}>
-                {(wiring) => (
-                    <div className='signin:flex signin:items-center signin:gap-2'>
-                        {/* In full, however long: nobody can compare an address whose end is out of sight. */}
-                        <output {...wiring} dir='ltr' className='signin-redirect signin:min-w-0 signin:flex-1 signin:rounded signin:border signin:border-border signin:px-3 signin:py-2 signin:text-sm signin:wrap-anywhere signin:select-all'>
-                            {address}
-                        </output>
-                        <CopyOnClick text={address}>
-                            <Button isSecondary className='signin:min-h-10'>
-                                {t('setup.copy')}
-                            </Button>
-                        </CopyOnClick>
-                    </div>
-                )}
-            </Field>
+            {/* Steam is told the address at every sign-in, so there is nothing to enter anywhere. */}
+            {kind !== 'steam' && (
+                <Field label={label} help={t('setup.redirect_text')}>
+                    {(wiring) => (
+                        <div className='signin:flex signin:items-center signin:gap-2'>
+                            {/* In full, however long: nobody can compare an address whose end is out of sight. */}
+                            <output {...wiring} dir='ltr' className='signin-redirect signin:min-w-0 signin:flex-1 signin:rounded signin:border signin:border-border signin:px-3 signin:py-2 signin:text-sm signin:wrap-anywhere signin:select-all'>
+                                {address}
+                            </output>
+                            <CopyOnClick text={address}>
+                                <Button isSecondary className='signin:min-h-10'>
+                                    {t('setup.copy')}
+                                </Button>
+                            </CopyOnClick>
+                        </div>
+                    )}
+                </Field>
+            )}
             {kind === 'google' && (plain || homemade(hostname)) ? (
                 <Alert type='warning' className='signin-note signin-calm'>{t('setup.google_name')}</Alert>
             ) : (

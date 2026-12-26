@@ -6,8 +6,10 @@ namespace Signin;
 
 use GuzzleHttp\Psr7\FnStream;
 use GuzzleHttp\Psr7\Utils;
+use GuzzleHttp\TransferStats;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
+use Psr\Http\Message\RequestInterface;
 
 /** Questions to the outside. An address a person can choose never leads back into the owner's own network. */
 final class Outside
@@ -19,13 +21,14 @@ final class Outside
     {
         self::check($url);
         $parts = parse_url($url);
-        $host = strtolower(trim($parts['host'], '[]'));
+        $host = self::host($url);
         $port = $parts['port'] ?? ($parts['scheme'] === 'https' ? 443 : 80);
-        $curl = [];
+        $bound = [];
         if (! self::isAllowedPrivate($url)) {
             $address = self::address($host);
-            // The name is not looked up a second time, so it cannot change its mind in between.
-            $curl = [CURLOPT_RESOLVE => ["$host:$port:".(str_contains($address, ':') ? "[$address]" : $address)]];
+            $bound = self::boundTo($address);
+            // The name is not looked up a second time, so it cannot change its mind in between. An address is not looked up at all, and cURL cannot read one here.
+            filter_var($host, FILTER_VALIDATE_IP) === false && $bound['curl'][CURLOPT_RESOLVE] = ["$host:$port:".(str_contains($address, ':') ? "[$address]" : $address)];
         }
         $size = 0;
         $body = Utils::streamFor(Utils::tryFopen('php://temp', 'r+'));
@@ -33,9 +36,15 @@ final class Outside
         return Http::withHeaders(['User-Agent' => 'Byteprint-Signin/1.0', 'Accept' => 'application/json'])
             ->timeout($seconds)
             ->connectTimeout(5)
-            ->withOptions([
+            // What was checked is what is asked, whatever stands in the call that follows.
+            ->withRequestMiddleware(function (RequestInterface $request) use ($parts, $host, $port): RequestInterface {
+                $asked = $request->getUri();
+
+                return [$asked->getScheme(), trim($asked->getHost(), '[]'), $asked->getPort() ?? ($asked->getScheme() === 'https' ? 443 : 80)] === [$parts['scheme'], $host, $port]
+                    ? $request : throw new Problem('address_shape', ['address' => Problem::said((string) $asked, 200)]);
+            })
+            ->withOptions($bound + [
                 'allow_redirects' => false,
-                'curl' => $curl,
                 'proxy' => '',
                 // An answer that does not end is cut off.
                 'sink' => FnStream::decorate($body, ['write' => function (string $part) use ($body, &$size): int {
@@ -46,15 +55,59 @@ final class Outside
             ]);
     }
 
+    /**
+     * The second line behind CURLOPT_RESOLVE: cURL also says where it really is. Where PHP can hear that before anything is sent (8.4), nothing
+     * leaves; elsewhere nothing of the answer is used.
+     *
+     * @return array<string, mixed>
+     */
+    public static function boundTo(string $address): array
+    {
+        $same = fn (string $there): bool => $there !== '' && @inet_pton($there) === inet_pton($address);
+
+        return [
+            'curl' => defined('CURLOPT_PREREQFUNCTION')
+                ? [constant('CURLOPT_PREREQFUNCTION') => fn (mixed $curl, string $there): int => constant($same($there) ? 'CURL_PREREQFUNC_OK' : 'CURL_PREREQFUNC_ABORT')] : [],
+            'on_stats' => function (TransferStats $stats) use ($same, $address): void {
+                $there = (string) $stats->getHandlerStat('primary_ip');
+                // Without an answer and without an address there was no connection at all; cURL says why.
+                if (($stats->hasResponse() || $there !== '') && ! $same($there)) {
+                    throw new Problem('address_private', ['host' => $there ?: $address]);
+                }
+            },
+        ];
+    }
+
     /** Is this an address we would open or send a browser to? Looks at the text only. */
     public static function check(string $url): void
     {
         $parts = parse_url($url);
         $whole = is_array($parts) && ($parts['host'] ?? '') !== '' && ! isset($parts['user']) && ! isset($parts['pass']) && ! isset($parts['fragment'])
-            && preg_match('/[\s\x00-\x1f\x7f\\\\<>"]/', $url) !== 1 && strlen($url) <= 500;
+            && preg_match('/[\s\x00-\x1f\x7f\\\\<>"]/', $url) !== 1 && strlen($url) <= 500 && self::isPlain(self::host($url));
         if (! $whole || (($parts['scheme'] ?? '') !== 'https' && ! self::isAllowedPrivate($url))) {
             throw new Problem('address_shape', ['address' => Problem::said($url, 200)]);
         }
+    }
+
+    private static function host(string $url): string
+    {
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+
+        // Brackets belong to IPv6 and to nothing else.
+        return filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false ? substr($host, 1, -1) : $host;
+    }
+
+    /**
+     * Only names that cURL takes letter for letter. It rewrites others before it connects ("%2e", letters outside ASCII, 0x7f.1, a dot at the
+     * end), and then looks up another name than the one that was checked. Names with such letters have to be written as xn--.
+     */
+    private static function isPlain(string $host): bool
+    {
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return true;
+        }
+
+        return strlen($host) <= 253 && preg_match('/^([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)*(?!(0x[0-9a-f]*|[0-9]+)$)[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$/D', $host) === 1;
     }
 
     /** The same, and nobody private lives there. For what is typed into a form, so that it is said at once. */
@@ -62,7 +115,7 @@ final class Outside
     {
         self::check($url);
         if (! self::isAllowedPrivate($url)) {
-            self::address(strtolower(trim((string) parse_url($url, PHP_URL_HOST), '[]')));
+            self::address(self::host($url));
         }
     }
 

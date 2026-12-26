@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Card, Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle, http, PageContentBlock, PageHeading, Select, Spinner, toast } from '@pterodactyl/sdk';
+import { Alert, Button, Card, Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle, http, PageContentBlock, PageHeading, Select, Spinner, Switch, toast } from '@pterodactyl/sdk';
 import Box, { Foot } from '../Box';
 import { admin, cameBack, explain, forgetReturn, sentence, soon, type Overview, type Provider, type Tested } from '../api';
 import Mark from '../Mark';
@@ -8,7 +8,7 @@ import { useWords } from '../words';
 import People from './People';
 import Setup from './Setup';
 
-type Opened = { what: 'setup'; provider: Provider | null; step?: number } | { what: 'people' | 'delete'; provider: Provider };
+type Opened = { what: 'setup'; provider: Provider | null; step?: number } | { what: 'people'; provider: Provider | null } | { what: 'delete'; provider: Provider };
 
 export default function Page() {
     const words = useWords();
@@ -29,13 +29,16 @@ export default function Page() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [ready]);
 
-    const place = async (above: boolean) => {
+    const [busy, setBusy] = useState(false);
+    const set = async (what: { above: boolean } | { passkeys: boolean }) => {
+        setBusy(true);
         try {
-            await http.patch(`${admin}/settings`, { above }, soon);
+            await http.patch(`${admin}/options`, what, soon);
             await renew();
         } catch (reason) {
             toast.error(explain(words, reason));
         }
+        setBusy(false);
     };
 
     const close = () => {
@@ -60,77 +63,100 @@ export default function Page() {
                     </Card>
                 ) : !data || !ready ? (
                     <Spinner centered />
-                ) : !data.providers.length ? (
-                    <Card>
-                        <Empty>
-                            <EmptyHeader>
-                                <EmptyTitle>{t('admin.empty')}</EmptyTitle>
-                                <EmptyDescription>{t('admin.empty_text')}</EmptyDescription>
-                            </EmptyHeader>
-                            <EmptyContent>{add}</EmptyContent>
-                        </Empty>
-                    </Card>
                 ) : (
                     <>
                         {data.found && <Found onDone={() => void renew()} />}
-                        {!data.mail && needsMail && <Alert type='warning' className='signin-note signin-calm'>{t('admin.no_mail')}</Alert>}
-                        {data.privateOrigins.length > 0 && <Alert type='warning' className='signin-note signin-calm'>{t('admin.private', { addresses: data.privateOrigins.join(', ') })}</Alert>}
-                        <Card>
-                            <ul className='signin-providers signin:divide-y signin:divide-border'>
-                                {data.providers.map((provider) => (
-                                    <li key={provider.id} className='signin-provider signin:flex signin:flex-wrap signin:items-center signin:gap-3 signin:py-3'>
-                                        <Mark kind={provider.kind} own={provider.mark} />
-                                        <div className='signin:min-w-0 signin:flex-1 signin:basis-48'>
-                                            <p className='signin:font-medium signin:wrap-anywhere'>{provider.label}</p>
-                                            <p className='signin:flex signin:flex-wrap signin:items-center signin:gap-x-3 signin:text-sm signin-quiet signin:tabular-nums'>
-                                                <span className='signin:inline-flex signin:items-center signin:gap-1.5'>
-                                                    <span className='signin-dot signin:size-2 signin:rounded-full' style={{ background: provider.enabled ? 'var(--success)' : 'var(--muted-foreground)' }} aria-hidden />
-                                                    {t(provider.main ? 'admin.is_main' : provider.enabled ? 'admin.is_on' : 'admin.is_off')}
-                                                </span>
-                                                <span>{t('admin.people', { count: provider.people })}</span>
-                                            </p>
-                                            {provider.last_problem && (
-                                                <p className='signin-last-problem signin:mt-1 signin:text-sm signin:wrap-anywhere'>
-                                                    {t('admin.last_problem', { when: words.ago(provider.last_problem.at) })} {sentence(words, provider.last_problem)}
-                                                </p>
-                                            )}
-                                        </div>
-                                        <div className='signin:flex signin:flex-wrap signin:gap-2'>
-                                            {provider.people + provider.gone > 0 && (
-                                                <Button isSecondary size='small' className='signin:min-h-10' onClick={() => setOpened({ what: 'people', provider })}>
-                                                    {t('admin.show_people')}
-                                                </Button>
-                                            )}
-                                            <Button isSecondary size='small' className='signin:min-h-10' aria-label={t('admin.delete_one', { provider: provider.label })} onClick={() => setOpened({ what: 'delete', provider })}>
-                                                {t('admin.delete')}
-                                            </Button>
-                                            <Button size='small' className='signin:min-h-10' aria-label={t('admin.edit_one', { provider: provider.label })} onClick={() => setOpened({ what: 'setup', provider, step: provider.enabled ? 1 : 3 })}>
-                                                {t('admin.edit')}
-                                            </Button>
-                                        </div>
-                                    </li>
-                                ))}
-                            </ul>
-                        </Card>
-                        <Card className='signin-place'>
-                            <div className='signin:flex signin:flex-wrap signin:items-center signin:justify-between signin:gap-3'>
-                                <label htmlFor='signin-place' className='signin:min-w-0 signin:flex-1 signin:basis-56'>
-                                    <span className='signin:block signin:font-medium'>{t('admin.place')}</span>
-                                    <span className='signin:text-sm signin-quiet'>{t('admin.place_text')}</span>
-                                </label>
-                                <div className='signin:w-full signin:sm:w-60'>
-                                    <Select
-                                        id='signin-place'
-                                        value={data.above ? 'above' : 'below'}
-                                        options={[
-                                            { value: 'below', label: t('admin.below') },
-                                            { value: 'above', label: t('admin.above') },
-                                        ]}
-                                        onChange={(value) => void place(value === 'above')}
-                                    />
+                        {!data.providers.length ? (
+                            <Card>
+                                <Empty>
+                                    <EmptyHeader>
+                                        <EmptyTitle>{t('admin.empty')}</EmptyTitle>
+                                        <EmptyDescription>{t('admin.empty_text')}</EmptyDescription>
+                                    </EmptyHeader>
+                                    <EmptyContent>{add}</EmptyContent>
+                                </Empty>
+                            </Card>
+                        ) : (
+                            <>
+                                {!data.mail && needsMail && <Alert type='warning' className='signin-note signin-calm'>{t('admin.no_mail')}</Alert>}
+                                {data.privateOrigins.length > 0 && <Alert type='warning' className='signin-note signin-calm'>{t('admin.private', { addresses: data.privateOrigins.join(', ') })}</Alert>}
+                                <Card>
+                                    <ul className='signin-providers signin:divide-y signin:divide-border'>
+                                        {data.providers.map((provider) => (
+                                            <li key={provider.id} className='signin-provider signin:flex signin:flex-wrap signin:items-center signin:gap-3 signin:py-3'>
+                                                <Mark kind={provider.kind} own={provider.mark} />
+                                                <div className='signin:min-w-0 signin:flex-1 signin:basis-48'>
+                                                    <p className='signin:font-medium signin:wrap-anywhere'>{provider.label}</p>
+                                                    <p className='signin:flex signin:flex-wrap signin:items-center signin:gap-x-3 signin:text-sm signin-quiet signin:tabular-nums'>
+                                                        <span className='signin:inline-flex signin:items-center signin:gap-1.5'>
+                                                            <span className='signin-dot signin:size-2 signin:rounded-full' style={{ background: provider.enabled ? 'var(--success)' : 'var(--muted-foreground)' }} aria-hidden />
+                                                            {t(provider.main ? 'admin.is_main' : provider.enabled ? 'admin.is_on' : 'admin.is_off')}
+                                                        </span>
+                                                        <span>{t('admin.people', { count: provider.people })}</span>
+                                                    </p>
+                                                    {provider.last_problem && (
+                                                        <p className='signin-last-problem signin:mt-1 signin:text-sm signin:wrap-anywhere'>
+                                                            {t('admin.last_problem', { when: words.ago(provider.last_problem.at) })} {sentence(words, provider.last_problem)}
+                                                        </p>
+                                                    )}
+                                                </div>
+                                                <div className='signin:flex signin:flex-wrap signin:gap-2'>
+                                                    {provider.people + provider.gone > 0 && (
+                                                        <Button isSecondary size='small' className='signin:min-h-10' onClick={() => setOpened({ what: 'people', provider })}>
+                                                            {t('admin.show_people')}
+                                                        </Button>
+                                                    )}
+                                                    <Button isSecondary size='small' className='signin:min-h-10' aria-label={t('admin.delete_one', { provider: provider.label })} onClick={() => setOpened({ what: 'delete', provider })}>
+                                                        {t('admin.delete')}
+                                                    </Button>
+                                                    <Button size='small' className='signin:min-h-10' aria-label={t('admin.edit_one', { provider: provider.label })} onClick={() => setOpened({ what: 'setup', provider, step: provider.enabled ? 1 : 3 })}>
+                                                        {t('admin.edit')}
+                                                    </Button>
+                                                </div>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </Card>
+                            </>
+                        )}
+                        <Card className='signin-passkeys'>
+                            <Switch
+                                checked={data.passkeys.on}
+                                disabled={busy || !data.passkeys.possible}
+                                onChange={(passkeys) => void set({ passkeys })}
+                                label={t('admin.passkeys')}
+                                description={t(data.passkeys.possible ? 'admin.passkeys_text' : 'problem.passkeys_need', { address: data.home })}
+                            />
+                            {data.passkeys.people > 0 && (
+                                <div className='signin:mt-3 signin:flex signin:flex-wrap signin:items-center signin:justify-between signin:gap-3'>
+                                    <span className='signin:text-sm signin:tabular-nums signin-quiet'>{t('admin.passkeys_people', { count: data.passkeys.people })}</span>
+                                    <Button isSecondary size='small' className='signin:min-h-10' onClick={() => setOpened({ what: 'people', provider: null })}>
+                                        {t('admin.show_people')}
+                                    </Button>
                                 </div>
-                            </div>
+                            )}
                         </Card>
+                        {(data.providers.length > 0 || data.passkeys.on) && (
+                            <Card className='signin-place'>
+                                <div className='signin:flex signin:flex-wrap signin:items-center signin:justify-between signin:gap-3'>
+                                    <label htmlFor='signin-place' className='signin:min-w-0 signin:flex-1 signin:basis-56'>
+                                        <span className='signin:block signin:font-medium'>{t('admin.place')}</span>
+                                        <span className='signin:text-sm signin-quiet'>{t('admin.place_text')}</span>
+                                    </label>
+                                    <div className='signin:w-full signin:sm:w-60'>
+                                        <Select
+                                            id='signin-place'
+                                            value={data.above ? 'above' : 'below'}
+                                            options={[
+                                                { value: 'below', label: t('admin.below') },
+                                                { value: 'above', label: t('admin.above') },
+                                            ]}
+                                            onChange={(value) => void set({ above: value === 'above' })}
+                                        />
+                                    </div>
+                                </div>
+                            </Card>
+                        )}
                     </>
                 )}
             </div>

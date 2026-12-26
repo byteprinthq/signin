@@ -15,4 +15,8 @@ return [
     'confirm_subject' => 'Bestätige einen neuen Anmeldeweg bei :panel',
     'confirm_text' => 'Jemand meldet sich mit :provider bei :panel an und möchte es mit deinem Konto verknüpfen. Gib diesen Code dort ein, zusammen mit deinem Passwort für :panel:',
     'confirm_end' => 'Er gilt 15 Minuten. Wenn du das nicht warst, tu nichts und gib den Code niemandem.',
+    'passkey_subject' => 'Ein Passkey kann jetzt dein Konto öffnen',
+    'passkey_text' => 'Zu deinem Konto bei :panel wurde ein Passkey hinzugefügt. Wer das Gerät entsperren kann, auf dem er liegt, kann sich als du anmelden.',
+    'passkey_button' => 'Mein Konto ansehen',
+    'passkey_end' => 'Wenn du das nicht warst, entferne ihn dort und ändere dein Passwort.',
 ];

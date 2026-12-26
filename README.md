@@ -1,10 +1,11 @@
 # Sign-in
 
-People sign in to your panel with an account they already have: Zrzur, Google, GitHub, or a provider of your own.
+People sign in to your panel with an account they already have: Zrzur, Google, Microsoft, GitHub, GitLab, Twitch, Steam, or a provider
+of your own. Or with a passkey: a finger, a face or a PIN instead of a password.
 
 Made by [Zrzur](https://zrzur.com), part of [Byteprint](https://github.com/byteprinthq): extensions and a new look for Pterodactyl v2.
 
-![The page Sign-in with four providers](art/page.webp)
+![The page Sign-in with five providers and the switch for passkeys](art/page.webp)
 
 ## What you get
 
@@ -12,7 +13,8 @@ Made by [Zrzur](https://zrzur.com), part of [Byteprint](https://github.com/bytep
   form for a password is one press away. The form is never switched off, for anybody.
 - A part on the account page, "Ways to sign in": link, unlink, when each was last used. Nobody can take away their last way in.
 - A page for the owner: add a provider in four steps, with the redirect address to copy, three short instructions and a link to where the keys are
-  made. For Zrzur, Google and GitHub the two keys are all it needs. "Check" asks the provider before anything is saved and says what exactly is wrong, and "Try it with my own account" walks the whole way once without storing anything.
+  made. For the known providers the two keys are all it needs; Steam needs none at all. "Check" asks the provider before anything is saved and says what exactly is wrong, and "Try it with my own account" walks the whole way once without storing anything.
+- Passkeys, when you switch them on: people make them on the account page and sign in with one press. You see who has some and can take them away.
 - Several providers of the same kind, for example two Keycloaks.
 - Rules for each provider: who may use it, who gets a new account, and what that account is called.
 
@@ -23,9 +25,9 @@ that one word stays English.
 
 ### Add a provider
 
-Five kinds, Zrzur first.
+Nine kinds, Zrzur first.
 
-![The first step of adding a provider with the five kinds](art/kinds.webp)
+![The first step of adding a provider with the nine kinds](art/kinds.webp)
 
 ### Copy the redirect address and enter the keys
 
@@ -38,6 +40,24 @@ Short instructions stand above the boxes.
 OpenID Connect asks for its address and can carry your own picture.
 
 ![The keys step for OpenID Connect with the issuer address](art/keys-oidc.webp)
+
+### Microsoft: say which accounts may come
+
+Everybody, work and school accounts, personal accounts, or one organisation only.
+
+![The keys step for Microsoft with the choice of accounts](art/keys-microsoft.webp)
+
+### GitLab: gitlab.com or your own
+
+Switch on your own GitLab and enter its address.
+
+![The keys step for GitLab with the address of an own GitLab](art/keys-gitlab.webp)
+
+### Steam: nothing to enter
+
+Steam gives out no keys for this.
+
+![The keys step for Steam without any boxes](art/keys-steam.webp)
 
 ### Change a provider later
 
@@ -63,7 +83,7 @@ Unlink somebody, or allow somebody who unlinked to come back.
 
 A provider that is the main way stands first, and the password form is one press away.
 
-![The sign-in page with four buttons](art/login.webp)
+![The sign-in page with five buttons](art/login.webp)
 
 ### Use the password all the same
 
@@ -74,6 +94,24 @@ A provider that is the main way stands first, and the password form is one press
 The account page shows each way in and when it was last used.
 
 ![The account page with the part Ways to sign in](art/account.webp)
+
+### Add a passkey
+
+People give it a name and prove once who they are. Then their device asks for the finger, the face or the PIN.
+
+![The card for adding a passkey with its name and the password](art/passkey-add.webp)
+
+### Sign in with a passkey
+
+One button beside the others. The device shows the passkeys it has for this panel, so nobody types a name.
+
+![The sign-in page with the passkey button](art/passkey-login.webp)
+
+### See who has passkeys
+
+The switch for all of them is on the owner page. Here you can take single ones away.
+
+![The list of people with a passkey and when each was last used](art/passkey-people.webp)
 
 ### Unlink with your password
 
@@ -100,7 +138,7 @@ where to go instead. New people without a confirmed address get a code by e-mail
 Admin, Sign-in. The four steps are: provider, keys, people, check.
 
 What "Check" can know without anybody signing in: whether the provider is there, whether it knows the client ID and the secret, and, at Google and at OpenID
-Connect providers that follow the standard, whether it knows the redirect address. Zrzur and GitHub tell the last one only to somebody who is signed in;
+Connect providers that follow the standard, whether it knows the redirect address. Some, such as Zrzur and GitHub, tell the last one only to somebody who is signed in;
 "Try it with my own account" in the last step finds it out.
 
 OpenID Connect and OAuth 2 show a plain key. You can choose a picture of your own instead; your browser makes a small PNG of it, and only that is stored.
@@ -109,9 +147,34 @@ OpenID Connect and OAuth 2 show a plain key. You can choose a picture of your ow
 |---|---|---|
 | Zrzur | client ID; secret if you have one | no |
 | Google | client ID and secret | yes |
+| Microsoft | client ID and secret of an app registration | yes, but it proves nothing, see below |
 | GitHub | client ID and secret of an OAuth app | yes |
+| GitLab | client ID and secret of an application; for your own GitLab its address | yes |
+| Twitch | client ID and secret of an application | when a rule needs it |
+| Steam | nothing | no |
 | OpenID Connect | issuer address, client ID, secret if there is one | when the provider sends it |
 | OAuth 2 | three addresses, the names of the fields in the profile, client ID, secret if there is one | when you name the fields |
+
+### Microsoft
+
+Make the app registration in the [Entra admin center](https://entra.microsoft.com) and choose the same accounts there as here. A person is known by their
+organisation and their number in it together, as Microsoft asks for it.
+
+The address Microsoft names is whatever an administrator of any organisation entered. Somebody could enter yours. So it never links an
+account and never counts for the list of domains: it only stands ready in the box where a new person confirms an address with a code. The rule about
+recognising people by their address is not offered here. The same holds when somebody enters Microsoft as an OpenID Connect provider.
+
+### Steam
+
+Steam speaks OpenID 2.0 and says one thing: the number of the account. No name, no address. The panel asks Steam itself whether the answer is real,
+and takes each one once. A new person therefore enters an address and confirms it with a code, and gets a neutral user name. No address is ever made up.
+
+### A GitLab of your own
+
+Its address goes through the same guard as every other: only public https, no private networks, and nothing is followed to another place. For a GitLab in your own network see
+"A provider inside your own network".
+
+### Others
 
 OpenID Connect is for Authentik, Keycloak and others that describe themselves at `/.well-known/openid-configuration`. The provider has to sign with a key
 (RS, PS, ES or EdDSA). HS256, which signs with the client secret, is refused; at Authentik choose a signing key for that reason.
@@ -129,6 +192,19 @@ For something that only speaks OAuth 2, such as Paymenter, take the addresses fr
 
 New accounts are never administrators. When the provider gives no confirmed address, as Zrzur, the person enters one and confirms it with a code of
 six digits (15 minutes, five tries).
+
+### Passkeys
+
+Off at first. Admin, Sign-in switches them on. They work at one address only, the host name in `APP_URL`, and need https there. Whoever moves the panel to another host name
+starts again with new ones: that is how passkeys are made, and it is what protects them from copied sign-in pages.
+
+- Only the public half is stored. It is worth nothing to a thief.
+- The device has to recognise the person each time. Without a finger, a face or a PIN the answer is refused.
+- The two-factor step of the panel is still asked of people who use it.
+- To add or remove one, people enter their password, unless they came in through a provider or with a passkey within the last 15 minutes. Adding one sends a letter.
+- Twenty at most for each person. Nobody can take away their last way in.
+- Switched off, nobody comes in with one, but people and you can still remove them.
+- Which make of device it is, is not asked.
 
 ### When the e-mail address belongs to an account here
 
@@ -159,7 +235,7 @@ bot can write first after their next sign-in with Zrzur. A connection made in th
 ## Rights
 
 The owner page is for administrators. Everybody else sees their own links only. To link or unlink, people enter their password, unless they came in
-through a provider within the last 15 minutes. Everything is written into the activity log: sign-ins, refused sign-ins, links, new accounts, changes to providers.
+through a provider within the last 15 minutes. Everything is written into the activity log: sign-ins, refused sign-ins, links, new accounts, passkeys, changes to providers.
 
 ## How it is protected
 
@@ -174,8 +250,9 @@ through a provider within the last 15 minutes. Everything is written into the ac
 - Every limit counts before it looks, so many tries at the same moment do not slip through.
 - Client secrets are stored encrypted and never shown again. Tokens are not stored; the one from Zrzur is given back at once.
 - Of a linked account the panel keeps its name and a hash of its number. For Zrzur it also keeps the number itself, encrypted, so that Zrzur Bot can write to the
-  person; it goes with the link and with the account.
+  person; it goes with the link and with the account. Steam says no name, so there the public number of the account stands in its place, readable for the owner and in the log.
 - When an account is linked, its owner gets a letter.
+- Passkeys: each question counts once, for five minutes, in the browser that got it. Address, signature and the counter of the device are checked, and refusals are in the log.
 
 ## A provider inside your own network
 
@@ -184,13 +261,13 @@ of your own you can allow single addresses in the environment of the panel, not 
 
     SIGNIN_PRIVATE_ORIGINS=https://auth.home.example,http://keycloak:8080
 
-Exactly these, with scheme and port. For them http is accepted as well, and then anybody in between can read along. Without this line only public https addresses work.
+Exactly these, with scheme and port. For them http is accepted as well, and then anybody in between can read along. Without this line only public https addresses work. Names are taken as they stand: one with letters outside ASCII has to be written in its `xn--` form.
 
 ## What leaves your panel
 
 The panel talks to the providers you set up, and to nobody else: it exchanges the code, asks who the person is and, for OpenID Connect, reads the
 description and the keys. A check also opens the sign-in page of the provider once, as nobody. The browser goes to the provider only after somebody presses its button. The logos are part of the
-package, so no browser loads anything from the providers. Where they are from and what their owners ask for stands in [NOTICE](NOTICE).
+package, so no browser loads anything from the providers. Passkeys stay between the browser and your panel. With nothing set up the panel talks to nobody. Where they are from and what their owners ask for stands in [NOTICE](NOTICE).
 
 ## Limits
 
@@ -198,14 +275,18 @@ package, so no browser loads anything from the providers. Where they are from an
 - Sessions that are open go on. A person who no longer fits your lists is refused at the next sign-in, not thrown out. Their password keeps working too.
 - The panel cannot lock accounts, so this extension cannot either. A deleted account is gone together with its links.
 - The address of a provider cannot change while people are linked with it: under another address the same number may be somebody else.
-- Tried with a pretended provider (see below) and, for signing in, linking and unlinking, with a Zrzur 27.0.0 on a computer of ours. **Google, GitHub, Authentik, Keycloak
-  and Paymenter have not been tried with a real account yet.**
+- Tried with a pretended provider (see below) and, for signing in, linking and unlinking, with a Zrzur 27.0.0 on a computer of ours. **Google, Microsoft, GitHub, GitLab,
+  Twitch, Steam, Authentik, Keycloak and Paymenter have not been tried with a real account yet;** the pretended ones answer as their documentation says.
+- A passkey belongs to the name of the panel. When the panel moves to another address, the old ones are named as such on the account page, open nothing, and
+  everybody adds new ones.
+- Passkeys were tried with the pretended device of Chrome, not yet with a real phone or security key.
+- Steam gives only a number here. Its names would need a key of Valve's Web API, which this extension does not ask for.
 
 ## Remove it
 
     byp remove signin
 
-Providers, links and the tables of this extension go with it. Accounts that were made here stay, as do entries in the activity log. People without
+Providers, links, passkeys and the tables of this extension go with it. Accounts that were made here stay, as do entries in the activity log. People without
 a password can get one with "Forgot password".
 
 This is only true while the extension is on. An extension that is switched off is not asked when it is removed, so its tables stay; `byp remove` names them.

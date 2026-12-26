@@ -47,6 +47,8 @@ export type SignUp = 'open' | 'domains' | 'invite' | 'approval' | 'closed' | nul
 export interface Overview {
     home: string;
     above: boolean;
+    /** Whether the owner wants them, whether they can work at this address, and how many people have one. */
+    passkeys: { on: boolean; possible: boolean; people: number };
     mail: boolean;
     /** Providers of an earlier install wait for a decision. */
     found: boolean;
@@ -107,6 +109,7 @@ const expected: [string, string][] = [
     ['addresses', 'address'],
     ['client', 'signs'],
     ['fields.scopes', 'signs'],
+    ['fields.tenant', 'tenant'],
     ['fields', 'path'],
     ['label', 'label'],
     ['email', 'email'],

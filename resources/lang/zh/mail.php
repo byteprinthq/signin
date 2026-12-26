@@ -15,4 +15,8 @@ return [
     'confirm_subject' => '确认 :panel 的新登录方式',
     'confirm_text' => '有人正通过 :provider 登录 :panel，并希望将其与你的账号关联。请在那里输入此验证码以及你在 :panel 的密码：',
     'confirm_end' => '有效期 15 分钟。如果不是你本人操作，请忽略，并且不要把验证码告诉任何人。',
+    'passkey_subject' => '通行密钥现在可以打开你的账号',
+    'passkey_text' => '你在 :panel 的账号添加了一个通行密钥。能解锁其所在设备的人可以以你的身份登录。',
+    'passkey_button' => '查看我的账号',
+    'passkey_end' => '如果不是你本人操作，请在那里移除它并更改密码。',
 ];

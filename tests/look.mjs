@@ -92,7 +92,7 @@ function providers(name, { providerPort }) {
         // One of each, to see the logos. The keys of the known ones are made up, so their buttons lead to a refusal there.
         all: [
             zrzur('zrzur', 'Zrzur'),
-            ...[['google', 'Google'], ['github', 'GitHub']].map(([kind, label]) => ({ kind, slug: kind, label, client_id: 'made-up' })),
+            ...[['google', 'Google'], ['microsoft', 'Microsoft'], ['github', 'GitHub'], ['gitlab', 'GitLab'], ['twitch', 'Twitch'], ['steam', 'Steam']].map(([kind, label]) => ({ kind, slug: kind, label, client_id: 'made-up' })),
             oidc('oidc', 'Northwind Games'),
             plain('oauth', 'The shop'),
         ],

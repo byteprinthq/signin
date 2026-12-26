@@ -46,14 +46,19 @@ final class GuestController
         return self::leave($request, self::provider($slug), 'login', null, Attempts::path($request->input('redirect')));
     }
 
-    /** Sends the browser off. Also used by the account page and by the owner's test. */
-    public static function leave(Request $request, Provider $provider, string $purpose, ?int $user, string $path): JsonResponse
+    /** Providers send people to the panel's own address, and passkeys belong to it. Somebody here under another name would not be known there. */
+    public static function mustBeAtHome(Request $request): void
     {
-        // The provider sends people to the panel's own address. Somebody here under another name would not be known there.
         $home = config()->string('app.url');
         if (strtolower($request->getHost()) !== strtolower((string) parse_url($home, PHP_URL_HOST))) {
             throw new Problem('wrong_host', ['address' => $home]);
         }
+    }
+
+    /** Sends the browser off. Also used by the account page and by the owner's test. */
+    public static function leave(Request $request, Provider $provider, string $purpose, ?int $user, string $path): JsonResponse
+    {
+        self::mustBeAtHome($request);
         $client = new Client($provider);
         try {
             $client->signInAddress(['state' => '-', 'verifier' => '-', 'nonce' => '-']);
@@ -236,8 +241,16 @@ final class GuestController
     private function who(Request $request, Provider $provider, array $attempt): Identity
     {
         $client = new Client($provider);
+        if ($provider->kind === 'steam') {
+            try {
+                // The state was found in our session already. Now it also has to stand in what Steam signed.
+                return $client->steam((string) $request->server('QUERY_STRING'), self::query($request, 'state'));
+            } catch (Problem $problem) {
+                throw $problem->why === 'denied' ? new Problem('denied', ['provider' => $provider->label]) : $problem;
+            }
+        }
         $issuer = self::query($request, 'iss');
-        if ($provider->speaksOpenId() && ($issuer !== '' || $client->answersWithIssuer()) && ! in_array($issuer, $client->issuers(), true)) {
+        if ($provider->speaksOpenId() && ($issuer !== '' || $client->answersWithIssuer()) && ! $client->isIssuer($issuer)) {
             throw new Problem('token_issuer', ['said' => Problem::said($issuer) ?: '?', 'wanted' => $client->issuers()[0]]);
         }
         $error = self::query($request, 'error');

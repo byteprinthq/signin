@@ -15,4 +15,8 @@ return [
     'confirm_subject' => 'Confirm a new way to sign in at :panel',
     'confirm_text' => 'Somebody signs in to :panel with :provider and wants to link it with your account. Enter this code there, together with your password for :panel:',
     'confirm_end' => 'It counts for 15 minutes. If this was not you, do nothing and give the code to nobody.',
+    'passkey_subject' => 'A passkey can now open your account',
+    'passkey_text' => 'A passkey was added to your account at :panel. Whoever can unlock the device it is on can sign in as you.',
+    'passkey_button' => 'Look at my account',
+    'passkey_end' => 'If this was not you, remove it there and change your password.',
 ];

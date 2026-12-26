@@ -1,15 +1,24 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Alert, Button, Card, Spinner, useOpenLoginCheckpoint } from '@pterodactyl/sdk';
-import { cameBack, explain, forgetReturn, leave, sentence, type State } from './api';
-import Mark from './Mark';
+import { Alert, Button, Card, http, Spinner, useOpenLoginCheckpoint } from '@pterodactyl/sdk';
+import { cameBack, explain, forgetReturn, leave, open, sentence, soon, type State } from './api';
+import Mark, { PasskeyMark } from './Mark';
 import NewPerson from './NewPerson';
+import { canPasskey, refusal, signIn } from './passkey';
 import { shown, type Door } from './shown';
 import { useWords } from './words';
 
 const redirect = () => new URLSearchParams(window.location.search).get('redirect') ?? '/';
 
+/** Is there any button of ours? */
+const passkeys = () => shown.passkeys && canPasskey();
+const some = () => shown.providers.length > 0 || passkeys();
+
+/** No provider can have this name: theirs begin with a small letter. */
+const PASSKEY = '#';
+
 function Doors({ doors, first = false }: { doors: Door[]; first?: boolean }) {
     const words = useWords();
+    const checkpoint = useOpenLoginCheckpoint();
     const [going, setGoing] = useState<string>();
     const [problem, setProblem] = useState<string>();
 
@@ -22,6 +31,25 @@ function Doors({ doors, first = false }: { doors: Door[]; first?: boolean }) {
             setProblem(explain(words, error));
             setGoing(undefined);
         }
+    };
+
+    const show = async () => {
+        setGoing(PASSKEY);
+        setProblem(undefined);
+        try {
+            const { complete, path } = await signIn(redirect());
+            if (complete) {
+                window.location.assign(path);
+                await new Promise(() => {});
+            }
+            // The panel's own second step comes next.
+            const { data } = await http.get<State>(`${open}/state`, soon);
+            if (data.checkpoint) await checkpoint(data.checkpoint);
+        } catch (error) {
+            const refused = refusal(error);
+            setProblem(refused ? words.t(refused) : explain(words, error));
+        }
+        setGoing(undefined);
     };
 
     // Somebody who presses "back" at the provider gets this page as it was left, with a button that still turns.
@@ -50,6 +78,14 @@ function Doors({ doors, first = false }: { doors: Door[]; first?: boolean }) {
                     </span>
                 </Button>
             ))}
+            {passkeys() && (
+                <Button size='xlarge' isSecondary isLoading={going === PASSKEY} disabled={going !== undefined} onClick={() => void show()} className='signin-door signin-door-passkey signin:min-h-10 signin:w-full'>
+                    <span className='signin:flex signin:items-center signin:gap-3'>
+                        <PasskeyMark />
+                        <span className='signin:min-w-0 signin:wrap-anywhere'>{words.t('passkey.door')}</span>
+                    </span>
+                </Button>
+            )}
             {problem && <Alert type='danger' className='signin-note'>{problem}</Alert>}
         </div>
     );
@@ -66,7 +102,7 @@ const Or = ({ children }: { children: ReactNode }) => (
 /** Under the button of the panel's form. */
 export function ButtonsBelow() {
     const { t, ready, dir } = useWords();
-    if (!ready || shown.above || !shown.providers.length || shown.providers[0]?.main) return null;
+    if (!ready || shown.above || !some() || shown.providers[0]?.main) return null;
 
     return (
         <div dir={dir} className='signin-below'>
@@ -106,7 +142,7 @@ export function ButtonsAbove() {
     if (!words.ready) return null;
 
     const main = shown.providers[0]?.main === true;
-    const above = shown.providers.length > 0 && (main || shown.above);
+    const above = some() && (main || shown.above);
     const person = state?.person;
     // "alone" folds the panel's form away. It is only out of sight, one press brings it back.
     const alone = waiting || Boolean(person) || (main && !password);

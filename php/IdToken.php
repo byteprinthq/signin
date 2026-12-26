@@ -75,6 +75,18 @@ final class IdToken
         return $claims;
     }
 
+    /**
+     * What a token says, without looking whether it is true. Only to find out which keys and which issuer it has to be checked against.
+     *
+     * @return array<string, mixed>
+     */
+    public static function peek(string $token): array
+    {
+        $parts = explode('.', $token);
+
+        return count($parts) === 3 && strlen($token) <= 32768 ? self::json($parts[1]) : throw new Problem('token_shape');
+    }
+
     /** @param list<mixed> $keys */
     public static function usable(array $keys): int
     {

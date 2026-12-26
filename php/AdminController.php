@@ -20,6 +20,12 @@ final class AdminController
         return new JsonResponse([
             'home' => rtrim(config()->string('app.url'), '/'),
             'above' => Settings::above(),
+            'passkeys' => [
+                'on' => Settings::passkeys(),
+                // Without https or with a bare number as its address no browser offers them.
+                'possible' => WebAuthn::home(config()->string('app.url')) !== null,
+                'people' => Passkey::query()->distinct()->count('user_id'),
+            ],
             'found' => Settings::found(),
             'signup' => SignUp::way(),
             'privateOrigins' => Outside::privateOrigins(),
@@ -30,8 +36,18 @@ final class AdminController
 
     public function settings(Request $request): JsonResponse
     {
-        Settings::setAbove($request->validate(['above' => ['required', 'boolean']])['above']);
-        Activity::event('signin:settings')->property(['above' => Settings::above()])->log();
+        $data = $request->validate(['above' => ['required_without:passkeys', 'boolean'], 'passkeys' => ['sometimes', 'boolean']]);
+        if (isset($data['above'])) {
+            Settings::setAbove((bool) $data['above']);
+            Activity::event('signin:settings')->property(['above' => Settings::above()])->log();
+        }
+        if (isset($data['passkeys'])) {
+            if ($data['passkeys'] && WebAuthn::home(config()->string('app.url')) === null) {
+                throw new Problem('passkeys_need', ['address' => config()->string('app.url')]);
+            }
+            Settings::setPasskeys((bool) $data['passkeys']);
+            Activity::event($data['passkeys'] ? 'signin:passkeys-on' : 'signin:passkeys-off')->log();
+        }
 
         return new JsonResponse([], 204);
     }
@@ -137,7 +153,7 @@ final class AdminController
 
     public function people(Request $request, int $provider): JsonResponse
     {
-        $page = Link::query()->with('user')->whereHas('user')->where('provider_id', Provider::query()->findOrFail($provider)->id)
+        $page = Link::query()->with(['user', 'provider'])->whereHas('user')->where('provider_id', Provider::query()->findOrFail($provider)->id)
             ->when(is_string($request->query('search')) && $request->query('search') !== '', function ($query) use ($request): void {
                 $like = '%'.addcslashes($request->query('search'), '%_\\').'%';
                 $query->where(fn ($either) => $either->where('name', 'like', $like)->orWhereHas('user', fn ($user) => $user->where('username', 'like', $like)->orWhere('email', 'like', $like)));
@@ -148,7 +164,7 @@ final class AdminController
             'total' => $page->total(), 'page' => $page->currentPage(), 'pages' => $page->lastPage(),
             'people' => array_map(fn (Link $link): array => [
                 'id' => $link->id, 'name' => $link->name, 'username' => $link->user->username, 'uuid' => $link->user->uuid,
-                'used' => $link->last_used_at?->toIso8601String(), 'only' => ! People::hasPassword($link->user) && Link::query()->where('user_id', $link->user_id)->count() === 1,
+                'used' => $link->last_used_at?->toIso8601String(), 'only' => $link->provider->enabled && ! People::hasOtherWay($link->user, link: $link->id),
             ], $page->items()),
         ]);
     }
@@ -158,6 +174,34 @@ final class AdminController
         $link = Link::query()->with(['provider', 'user'])->findOrFail($link);
         Gone::remember($link, 'unlinked');
         Activity::event('signin:unlink')->subject($link->user)->property(['provider' => $link->provider->label, 'name' => $link->name])->log();
+
+        return new JsonResponse([], 204);
+    }
+
+    /** Who has passkeys, one line for each of them. */
+    public function passkeys(Request $request): JsonResponse
+    {
+        $page = Passkey::query()->with('user')->whereHas('user')
+            ->when(is_string($request->query('search')) && $request->query('search') !== '', function ($query) use ($request): void {
+                $like = '%'.addcslashes($request->query('search'), '%_\\').'%';
+                $query->where(fn ($either) => $either->where('name', 'like', $like)->orWhereHas('user', fn ($user) => $user->where('username', 'like', $like)->orWhere('email', 'like', $like)));
+            })
+            ->orderByDesc('last_used_at')->orderByDesc('id')->paginate(20);
+
+        return new JsonResponse([
+            'total' => $page->total(), 'page' => $page->currentPage(), 'pages' => $page->lastPage(),
+            'people' => array_map(fn (Passkey $one): array => [
+                'id' => $one->id, 'name' => $one->name, 'username' => $one->user->username, 'uuid' => $one->user->uuid, 'used' => $one->last_used_at?->toIso8601String(),
+                'only' => Settings::passkeys() && $one->worksHere() && ! People::hasOtherWay($one->user, passkey: $one->id),
+            ], $page->items()),
+        ]);
+    }
+
+    public function deletePasskey(int $passkey): JsonResponse
+    {
+        $one = Passkey::query()->with('user')->findOrFail($passkey);
+        $one->delete();
+        Activity::event('signin:passkey.delete')->subject($one->user)->property(['name' => $one->name])->log();
 
         return new JsonResponse([], 204);
     }
@@ -185,6 +229,7 @@ final class AdminController
         if (Settings::found()) {
             if (! $keep) {
                 Provider::query()->delete();
+                Passkey::query()->delete();
                 DB::table('signin_proven')->delete();
             }
             Settings::answerFound();
@@ -196,7 +241,7 @@ final class AdminController
 
     private function store(Provider $provider): void
     {
-        if ($provider->enabled && $provider->client_secret === null && ! in_array($provider->kind, ['zrzur', 'oidc'], true)) {
+        if ($provider->enabled && $provider->client_secret === null && ! in_array($provider->kind, Provider::NO_SECRET, true)) {
             throw new Problem('need_secret');
         }
         // One main way, and only one that works.
@@ -224,15 +269,16 @@ final class AdminController
         $field = ['nullable', 'string', 'regex:/^[A-Za-z0-9_.-]{1,60}$/'];
         $data = $request->validate([
             'kind' => $new ? ['required', Rule::in(Provider::KINDS)] : ['prohibited'],
-            'slug' => $new ? ['required', 'string', 'max:40', "regex:/^(zrzur|google|github|oidc|oauth)(-[0-9]{1,6})?$/", Rule::unique('signin_providers', 'slug')] : ['prohibited'],
+            'slug' => $new ? ['required', 'string', 'max:40', "regex:/^(zrzur|google|microsoft|github|gitlab|twitch|steam|oidc|oauth)(-[0-9]{1,6})?$/", Rule::unique('signin_providers', 'slug')] : ['prohibited'],
             'label' => ['bail', $must, 'string', 'min:1', 'max:40', 'not_regex:/[\p{C}<>]/u', function (string $name, mixed $value, callable $fail) use ($old): void {
                 // Two buttons with the same words cannot be told apart.
                 if (Provider::query()->where('label', $value)->when($old, fn ($query) => $query->whereKeyNot($old->id))->exists()) {
                     $fail('wrong.taken');
                 }
             }],
-            'client_id' => [$must, 'string', 'max:300', 'regex:/^[\x21-\x7e]+$/'],
-            'client_secret' => ['nullable', 'string', 'max:1000', 'regex:/^[\x20-\x7e]+$/'],
+            // Steam knows no clients.
+            'client_id' => $kind === 'steam' ? ['exclude'] : [$must, 'string', 'max:300', 'regex:/^[\x21-\x7e]+$/'],
+            'client_secret' => $kind === 'steam' ? ['exclude'] : ['nullable', 'string', 'max:1000', 'regex:/^[\x20-\x7e]+$/'],
             // The page makes a small PNG of whatever picture is chosen. Nothing else is taken, so nothing in it can run.
             'mark' => in_array($kind, ['oidc', 'oauth'], true) ? ['bail', 'sometimes', 'nullable', 'string', 'max:140000', function (string $name, mixed $value, callable $fail): void {
                 $picture = str_starts_with((string) $value, 'data:image/png;base64,') ? base64_decode(substr((string) $value, 22), true) : false;
@@ -246,11 +292,12 @@ final class AdminController
             'addresses' => ['sometimes', 'array'],
             'addresses.app' => $kind === 'zrzur' ? $address('nullable') : ['exclude'],
             'addresses.api' => $kind === 'zrzur' ? $address('nullable') : ['exclude'],
-            'addresses.issuer' => $address($needed('oidc')),
+            'addresses.issuer' => $kind === 'gitlab' ? $address('nullable') : $address($needed('oidc')),
             'addresses.authorize' => $address($needed('oauth')),
             'addresses.token' => $address($needed('oauth')),
             'addresses.profile' => $address($needed('oauth')),
             'fields' => ['sometimes', 'array'],
+            'fields.tenant' => $kind === 'microsoft' ? ['nullable', 'string', 'max:200', 'regex:'.Microsoft::TENANT.'i'] : ['exclude'],
             'fields.id' => $kind === 'oauth' ? [$new ? 'required' : 'required_with:fields', ...array_slice($field, 1)] : ['exclude'],
             'fields.name' => $kind === 'oauth' ? $field : ['exclude'],
             'fields.email' => $kind === 'oauth' ? $field : ['exclude'],
@@ -266,12 +313,25 @@ final class AdminController
             'rules.servers.*' => ['string', 'regex:/^[0-9A-HJKMNP-TV-Z]{26}$/'],
             'rules.name' => ['sometimes', Rule::in(['provider', 'email', 'neutral'])],
         ]);
+        if ($new && $kind === 'steam') {
+            $data['client_id'] = '';
+        }
+        // The check leaves names in here that it does not know, and it leaves out an empty list. An empty one means: back to the common address.
+        $known = ['zrzur' => ['app', 'api'], 'gitlab' => ['issuer'], 'oidc' => ['issuer'], 'oauth' => ['authorize', 'token', 'profile']][$kind] ?? [];
+        $boxes = ['microsoft' => ['tenant'], 'oauth' => ['id', 'name', 'email', 'verified', 'scopes']][$kind] ?? [];
+        foreach (['addresses' => $known, 'fields' => $boxes] as $name => $names) {
+            if (isset($data[$name]) || ($request->has($name) && in_array($kind, ['zrzur', 'gitlab', 'microsoft'], true))) {
+                $data[$name] = array_intersect_key($data[$name] ?? [], array_flip($names));
+            }
+        }
         // An empty box means: leave the secret as it is.
         if (($data['client_secret'] ?? '') === '') {
             unset($data['client_secret']);
         }
         foreach (['addresses', 'fields'] as $name) {
             if ($new || isset($data[$name])) {
+                // Microsoft writes the ID of a tenant in small letters.
+                isset($data[$name]['tenant']) && $data[$name]['tenant'] = strtolower($data[$name]['tenant']);
                 $data[$name] = array_filter($data[$name] ?? [], fn (mixed $value): bool => $value !== null && $value !== '');
             }
         }

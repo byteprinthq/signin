@@ -1,8 +1,9 @@
-// A pretended provider for tests: OpenID Connect at /, a Zrzur-like one at /zrzur, a plain OAuth 2 one at /plain.
+// A pretended provider for tests: OpenID Connect at /, a Zrzur-like one at /zrzur, a plain OAuth 2 one at /plain, and behind /ms, /gitlab,
+// /twitch and /steam ones that answer as the documentation of Microsoft, GitLab, Twitch and Steam says (the pages are named in php/).
 // It checks what a real one checks (exact redirect address, PKCE, one use per code, client secret) and can be told to lie.
 // The issuer is the name the panel knows it by (INSIDE); the browser goes to PUBLIC. See compose.yml.
 import { createServer } from 'node:http';
-import { createHash, createHmac, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import { createHash, createHmac, generateKeyPairSync, randomBytes, sign, timingSafeEqual } from 'node:crypto';
 
 // With PEOPLE (used by look.sh) it asks people in a browser who they are, instead of sending everybody straight back.
 const { PORT = '8080', PUBLIC, INSIDE, REDIRECT, PEOPLE } = process.env;
@@ -30,10 +31,11 @@ reset();
 const b64 = (data) => Buffer.from(typeof data === 'string' ? data : JSON.stringify(data)).toString('base64url');
 const random = () => randomBytes(24).toString('base64url');
 
-function idToken({ who, nonce }) {
+function idToken({ who, nonce, scope = '', name = INSIDE, exact = false }) {
     const now = Math.floor(Date.now() / 1000);
-    const claims = { iss: lie === 'issuer' ? 'https://evil.example' : INSIDE, aud: client.id, sub: who.sub, nonce, iat: now, exp: now + 300, name: who.name, preferred_username: who.username };
-    if (lie !== 'email-elsewhere') Object.assign(claims, { email: who.email, email_verified: who.verified });
+    const claims = { iss: lie === 'issuer' ? 'https://evil.example' : name, aud: client.id, sub: who.sub, nonce, iat: now, exp: now + 300, name: who.name, preferred_username: who.username };
+    // GitLab gives the address only to whoever asked for it.
+    if (lie !== 'email-elsewhere' && (!exact || scope.split(' ').includes('email'))) Object.assign(claims, { email: who.email, email_verified: who.verified });
     if (lie === 'audience') claims.aud = 'somebody-else';
     if (lie === 'party') Object.assign(claims, { aud: [client.id, 'somebody-else'], azp: 'somebody-else' });
     if (lie === 'old') Object.assign(claims, { iat: now - 900, exp: now - 600 });
@@ -63,6 +65,73 @@ function idToken({ who, nonce }) {
     return `${text}.${signed}`;
 }
 
+// Microsoft: many organisations behind one address, each with a name of its own, and keys that say for whom they sign.
+const PERSONAL = '9188040d-6c67-4c5b-b112-36a304b66dad';
+const TENANT = '11111111-2222-4333-8444-555555555555';
+const home = generateKeyPairSync('rsa', { modulusLength: 2048 });
+
+function microsoftToken({ who, ask }) {
+    const now = Math.floor(Date.now() / 1000);
+    const tid = who.tid ?? TENANT;
+    const claims = {
+        aud: client.id, iss: `${INSIDE}/ms/${lie === 'ms-issuer' ? '99999999-2222-4333-8444-555555555555' : tid}/v2.0`, iat: now, nbf: now, exp: now + 3600,
+        name: who.name, nonce: ask.nonce, oid: who.oid ?? '00000000-0000-4000-8000-0000000000a1', preferred_username: who.email, sub: `pairwise-${ask.client_id}-${who.sub}`, tid, ver: '2.0',
+        // It is in the token when it is asked for, whatever an administrator has written there. The rest is what a trusting reader would fall for.
+        ...(ask.scope.split(' ').includes('email') && { email: who.email, email_verified: true, xms_edov: true, verified_primary_email: [who.email] }),
+    };
+    if (lie === 'ms-no-tid') delete claims.tid;
+    if (lie === 'ms-tid') claims.tid = '../../evil';
+    if (lie === 'ms-no-oid') delete claims.oid;
+    if (lie === 'audience') claims.aud = 'somebody-else';
+    if (lie === 'old') Object.assign(claims, { iat: now - 900, nbf: now - 900, exp: now - 600 });
+    if (lie === 'nonce') claims.nonce = 'another';
+    // The key for personal accounts signs for an organisation, or the other way round.
+    const personal = (tid === PERSONAL) !== (lie === 'ms-other-key');
+    const text = `${b64({ typ: 'JWT', alg: 'RS256', kid: lie === 'ms-key-nobody' ? 'nobody' : personal ? 'home' : 'work' })}.${b64(claims)}`;
+
+    return `${text}.${sign('sha256', Buffer.from(text), lie === 'signature' ? other.privateKey : lie === 'ms-key-nobody' || !personal ? rsa.privateKey : home.privateKey).toString('base64url')}`;
+}
+
+// Twitch: a bare token, and more only for what "claims" asks and the scopes allow.
+function twitchToken({ who, ask }) {
+    const now = Math.floor(Date.now() / 1000);
+    const wanted = Object.keys(JSON.parse(ask.claims ?? '{}').id_token ?? {});
+    const all = { preferred_username: who.name, ...(ask.scope.split(' ').includes('user:read:email') && { email: who.verified ? who.email : null, email_verified: who.verified }) };
+    if (lie === 'twitch-unverified') Object.assign(all, { email: who.email, email_verified: false });
+    const claims = { aud: client.id, azp: client.id, exp: now + 900, iat: now, iss: `${INSIDE}/twitch/oauth2`, sub: who.sub, nonce: ask.nonce, ...Object.fromEntries(Object.entries(all).filter(([name]) => wanted.includes(name))) };
+    if (lie === 'issuer') claims.iss = INSIDE;
+    if (lie === 'audience') Object.assign(claims, { aud: 'somebody-else', azp: 'somebody-else' });
+    if (lie === 'old') Object.assign(claims, { iat: now - 900, exp: now - 600 });
+    if (lie === 'nonce') claims.nonce = 'another';
+    if (lie === 'no-sub') delete claims.sub;
+    const text = `${b64({ alg: 'RS256', typ: 'JWT', kid: 'one' })}.${b64(claims)}`;
+
+    return `${text}.${sign('sha256', Buffer.from(text), lie === 'signature' ? other.privateKey : rsa.privateKey).toString('base64url')}`;
+}
+
+// Steam: OpenID 2.0 without an association, so it keeps the key for itself and is asked about every answer, once (11.4.2).
+const NS = 'http://specs.openid.net/auth/2.0';
+const steamKey = randomBytes(32);
+const answered = new Set();
+const steamMac = (fields) => createHmac('sha256', steamKey).update((fields['openid.signed'] ?? '').split(',').map((name) => `${name}:${fields[`openid.${name}`] ?? ''}\n`).join('')).digest('base64');
+
+function steamAnswer(ask) {
+    const id = `${lie === 'steam-http' ? INSIDE : INSIDE.replace(/^http:/, 'https:')}/steam/openid/id/${lie === 'steam-group' ? '103582791429521412' : lie === 'steam-letters' ? '7656119796028793x' : (person.steam ?? '76561197960287930')}`;
+    const made = new Date(Date.now() - (lie === 'steam-old' ? 600_000 : lie === 'steam-future' ? -600_000 : 0)).toISOString().slice(0, 19);
+    const fields = {
+        'openid.ns': NS, 'openid.mode': 'id_res', 'openid.op_endpoint': lie === 'steam-endpoint' ? 'https://evil.example/openid/login' : `${INSIDE}/steam/openid/login`,
+        'openid.claimed_id': id, 'openid.identity': lie === 'steam-identity' ? id.replace(/\d$/, '1') : id, 'openid.return_to': lie === 'steam-return' ? 'https://evil.example/' : ask['openid.return_to'],
+        'openid.response_nonce': lie === 'steam-no-nonce' ? '' : `${made}Z${random()}`, 'openid.assoc_handle': '1234567890',
+        'openid.signed': lie === 'steam-unsigned' ? 'signed,op_endpoint,return_to,response_nonce,assoc_handle' : 'signed,op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle',
+    };
+    fields['openid.sig'] = steamMac(fields);
+    // Somebody changes the person after signing.
+    if (lie === 'steam-changed') fields['openid.claimed_id'] = fields['openid.identity'] = id.replace(/\d$/, '1');
+    if (lie === 'steam-missing') delete fields['openid.claimed_id'];
+
+    return fields;
+}
+
 const read = (request) =>
     new Promise((done) => {
         let text = '';
@@ -73,9 +142,49 @@ createServer(async (request, response) => {
     const url = new URL(request.url, 'http://x');
     const json = (data, status = 200) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     const body = await read(request);
-    const flavour = url.pathname.startsWith('/zrzur/') ? 'zrzur' : url.pathname.startsWith('/plain/') ? 'plain' : 'oidc';
-    const path = flavour === 'oidc' ? url.pathname : url.pathname.slice(6);
+    const tenant = /^\/ms\/([^/]+)\//.exec(url.pathname)?.[1];
+    const flavour = tenant ? 'ms' : (/^\/(zrzur|plain|gitlab|twitch)\//.exec(url.pathname)?.[1] ?? 'oidc');
+    // Every flavour has its own addresses; behind them is the same work.
+    const path = flavour === 'oidc' ? url.pathname
+        : flavour === 'ms' ? ({ '/v2.0/.well-known/openid-configuration': '/.well-known/openid-configuration', '/oauth2/v2.0/authorize': '/authorize', '/oauth2/v2.0/token': '/token', '/discovery/v2.0/keys': '/keys' }[url.pathname.slice(4 + tenant.length)] ?? '/nothing')
+        : flavour === 'gitlab' ? url.pathname.slice(7).replace(/^\/oauth\/discovery\/keys$/, '/keys').replace(/^\/oauth\/(authorize|token|userinfo)$/, '/$1')
+        : flavour === 'twitch' ? url.pathname.slice(7).replace(/^\/oauth2/, '')
+        : url.pathname.slice(6);
     const bearer = tokens.get((request.headers.authorization ?? '').replace(/^Bearer /, ''));
+
+    // Real browsers cannot reach INSIDE, so the tests put PUBLIC in its place for the one hop that is theirs.
+    if (url.pathname === '/steam/openid/' || url.pathname === '/steam/openid') {
+        if (lie === 'steam-moved') return response.writeHead(200, { 'Content-Type': 'application/xrds+xml' }).end('<xrds:XRDS><URI>https://elsewhere.example/openid/login</URI></xrds:XRDS>');
+
+        return response.writeHead(200, { 'Content-Type': 'application/xrds+xml;charset=utf-8' }).end(`<?xml version="1.0" encoding="UTF-8"?><xrds:XRDS xmlns:xrds="xri://$xrds" xmlns="xri://$xrd*($v*2.0)"><XRD><Service priority="0"><Type>http://specs.openid.net/auth/2.0/server</Type><URI>${INSIDE}/steam/openid/login</URI></Service></XRD></xrds:XRDS>`);
+    }
+    if (url.pathname === '/steam/openid/login') {
+        const ask = Object.fromEntries(request.method === 'POST' ? new URLSearchParams(body) : url.searchParams);
+        if (ask['openid.mode'] === 'check_authentication') {
+            seen.steam = (seen.steam ?? 0) + 1;
+            if (lie === 'steam-silent') return;
+            if (lie === 'steam-error') return response.writeHead(503).end('down');
+            if (lie === 'steam-huge') return response.writeHead(200).end(`ns:${NS}\nis_valid:true\n${'x'.repeat(3_000_000)}`);
+            const good = Buffer.from(steamMac(ask));
+            const said = Buffer.from(ask['openid.sig'] ?? '');
+            const valid = lie !== 'steam-refuse' && good.length === said.length && timingSafeEqual(good, said) && !answered.has(ask['openid.response_nonce']);
+            answered.add(ask['openid.response_nonce']);
+            // Words that only look like a yes.
+            const words = { 'steam-almost': 'is_valid:false\nnote:is_valid:true', 'steam-both': 'is_valid:true\nis_valid:false', 'steam-html': '<p>is_valid:true</p>' }[lie];
+
+            return response.writeHead(200, { 'Content-Type': 'text/plain;charset=utf-8' }).end(lie === 'steam-html' ? words : `ns:${NS}\n${words ?? `is_valid:${valid}`}\n`);
+        }
+        seen.authorize = ask;
+        const realm = REDIRECT.replace(/\/extensions\/.*/, '/');
+        if (ask['openid.ns'] !== NS || ask['openid.mode'] !== 'checkid_setup' || ask['openid.realm'] !== realm || !ask['openid.return_to']?.startsWith(realm)
+            || ask['openid.identity'] !== `${NS}/identifier_select` || ask['openid.claimed_id'] !== `${NS}/identifier_select`) return response.writeHead(400).end('not a request of OpenID 2.0');
+        const back = new URL(ask['openid.return_to']);
+        const fields = lie === 'denied' ? { 'openid.ns': NS, 'openid.mode': 'cancel' } : lie === 'error' ? { 'openid.ns': NS, 'openid.mode': 'error', 'openid.error': '<b>out of order</b>' } : steamAnswer(ask);
+        for (const [name, value] of Object.entries(fields)) back.searchParams.append(name, value);
+        if (lie === 'steam-twice') back.searchParams.append('openid.claimed_id', `${INSIDE}/steam/openid/id/76561197960287931`);
+
+        return response.writeHead(302, { Location: String(back) }).end();
+    }
 
     // The test's own remote control.
     if (path === '/control') {
@@ -92,6 +201,30 @@ createServer(async (request, response) => {
         if (lie === 'moved') return response.writeHead(302, { Location: 'http://169.254.169.254/latest' }).end();
         if (lie === 'huge') return response.writeHead(200).end('{"a":"' + 'x'.repeat(3_000_000) + '"}');
 
+        if (flavour === 'ms') {
+            // As at the real one: the name of an organisation leads to its number, and two names stand for all of them.
+            const named = lie === 'ms-document' ? 'evil' : tenant === 'common' || tenant === 'organizations' ? '{tenantid}' : tenant === 'consumers' ? PERSONAL : tenant.includes('.') ? TENANT : tenant;
+
+            return json({
+                issuer: `${INSIDE}/ms/${named}/v2.0`, authorization_endpoint: `${PUBLIC}/ms/${tenant}/oauth2/v2.0/authorize`, token_endpoint: `${INSIDE}/ms/${tenant}/oauth2/v2.0/token`,
+                jwks_uri: `${INSIDE}/ms/${tenant}/discovery/v2.0/keys`, userinfo_endpoint: `${INSIDE}/ms/userinfo`, token_endpoint_auth_methods_supported: ['client_secret_post', 'private_key_jwt', 'client_secret_basic'],
+                id_token_signing_alg_values_supported: ['RS256'], subject_types_supported: ['pairwise'], scopes_supported: ['openid', 'profile', 'email', 'offline_access'],
+            });
+        }
+        if (flavour === 'gitlab') {
+            return json({
+                issuer: lie === 'other-name' ? 'https://evil.example' : `${INSIDE}/gitlab`, authorization_endpoint: `${PUBLIC}/gitlab/oauth/authorize`, token_endpoint: `${INSIDE}/gitlab/oauth/token`,
+                userinfo_endpoint: `${INSIDE}/gitlab/oauth/userinfo`, jwks_uri: `${INSIDE}/gitlab/oauth/discovery/keys`, code_challenge_methods_supported: ['plain', 'S256'],
+                token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post'], id_token_signing_alg_values_supported: ['RS256'],
+            });
+        }
+        if (flavour === 'twitch') {
+            return json({
+                issuer: `${INSIDE}/twitch/oauth2`, authorization_endpoint: `${PUBLIC}/twitch/oauth2/authorize`, token_endpoint: `${INSIDE}/twitch/oauth2/token`, userinfo_endpoint: `${INSIDE}/twitch/oauth2/userinfo`,
+                jwks_uri: `${INSIDE}/twitch/oauth2/keys`, code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['client_secret_post'], id_token_signing_alg_values_supported: ['RS256'],
+            });
+        }
+
         return json({
             issuer: lie === 'other-name' ? 'https://evil.example' : INSIDE,
             authorization_endpoint: lie === 'script' ? 'javascript:alert(1)' : `${lie === 'near' || lie === 'silent' ? INSIDE : PUBLIC}/authorize`,
@@ -101,6 +234,12 @@ createServer(async (request, response) => {
             code_challenge_methods_supported: ['S256'],
             ...(lie !== 'basic' && { token_endpoint_auth_methods_supported: ['client_secret_post'] }),
         });
+    }
+    if (path === '/keys' && flavour === 'ms') {
+        const many = `${INSIDE}/ms/{tenantid}/v2.0`;
+        const only = tenant === 'common' || tenant === 'organizations' || tenant === 'consumers' ? many : `${INSIDE}/ms/${tenant.includes('.') ? TENANT : tenant}/v2.0`;
+
+        return json({ keys: [{ ...jwk(rsa, { kid: 'work', issuer: only }) }, { ...jwk(home, { kid: 'home', issuer: `${INSIDE}/ms/${PERSONAL}/v2.0` }) }, { ...jwk(rsa, { kid: 'nobody' }) }] });
     }
     if (path === '/keys') return json({ keys: lie === 'no-keys' ? [{ kty: 'oct', k: 'AAAA' }] : [jwk(rsa, { kid: 'one', alg: 'RS256' }), jwk(ec, { kid: 'two', alg: 'ES256' }), jwk(ed, { kid: 'three', alg: 'EdDSA' })] });
 
@@ -156,6 +295,10 @@ createServer(async (request, response) => {
         const basic = Buffer.from((request.headers.authorization ?? '').replace(/^Basic /, ''), 'base64').toString().split(':');
         const secret = lie === 'basic' ? decodeURIComponent(basic[1] ?? '') : form.client_secret;
         seen.token = { ...form, client_secret: undefined, how: request.headers.authorization ? 'basic' : 'post' };
+        // Twitch writes its refusals in its own way.
+        if (flavour === 'twitch' && (form.client_id !== client.id || secret !== client.secret)) return json({ status: 403, message: 'invalid client secret' }, 403);
+        if (lie === 'token-silent') return;
+        if (lie === 'token-huge') return response.writeHead(200, { 'Content-Type': 'application/json' }).end(`{"id_token":"${'x'.repeat(3_000_000)}"}`);
         if (lie === 'token-html') return response.writeHead(502, { 'Content-Type': 'text/html' }).end('<h1>Bad gateway</h1>');
         if (form.client_id !== client.id || secret !== client.secret) return json({ error: 'invalid_client', error_description: 'client authentication failed' }, 401);
         const entry = codes.get(form.code);
@@ -169,7 +312,9 @@ createServer(async (request, response) => {
             access_token: access,
             token_type: 'Bearer',
             expires_in: 3600,
-            ...(flavour === 'oidc' && lie !== 'no-id-token' && { id_token: idToken({ who: entry.who, nonce: entry.ask.nonce }) }),
+            ...(flavour === 'ms' && { id_token: microsoftToken(entry) }),
+            ...(flavour === 'twitch' && { refresh_token: random(), scope: (entry.ask.scope ?? '').split(' '), ...(lie !== 'no-id-token' && { id_token: twitchToken(entry) }) }),
+            ...((flavour === 'oidc' || flavour === 'gitlab') && lie !== 'no-id-token' && { id_token: idToken({ who: entry.who, nonce: entry.ask.nonce, scope: entry.ask.scope, name: flavour === 'gitlab' ? `${INSIDE}/gitlab` : INSIDE, exact: flavour === 'gitlab' }) }),
         });
     }
     if (path === '/oauth2/revoke') {
@@ -180,7 +325,7 @@ createServer(async (request, response) => {
     }
     if (!bearer) return json({ error: 'invalid_token' }, 401);
     const { who, scopes } = bearer;
-    if (path === '/userinfo') return json({ sub: lie === 'other-info' ? 'somebody' : who.sub, email: who.email, email_verified: who.verified, name: who.name });
+    if (path === '/userinfo') return json({ sub: lie === 'other-info' ? 'somebody' : who.sub, name: who.name, ...((flavour !== 'gitlab' || scopes.includes('email')) && { email: who.email, email_verified: who.verified }) });
     if (path === '/oauth2/@me' && scopes.includes('identify')) return json({ _id: who.sub, username: who.username, discriminator: '0001', display_name: who.name });
     if (path === '/oauth2/@me/servers' && scopes.includes('servers.read')) return json(who.servers.map((_id) => ({ _id, name: 'A server', owner: false, can_manage: false, permissions: '0' })));
     if (path === '/me') return json({ user: { id: Number(who.sub) || who.sub, name: who.name, email: who.email, email_ok: who.verified } });

@@ -27,7 +27,7 @@ final readonly class People
     /** In the session: who proved to be whom, until the panel really signed them in. */
     private const string PROVEN = 'signin.proven';
 
-    /** In the session: when somebody last came in through a provider. */
+    /** In the session: when somebody last came in through a provider or with a passkey. */
     private const string FRESH = 'signin.fresh';
 
     public function __construct(private CompletesLogins $logins, private CreatesUsers $users) {}
@@ -172,12 +172,12 @@ final readonly class People
 
     /**
      * A new link is a new way in, so the lists count for it whatever the owner chose for every sign-in. An address the provider
-     * does not vouch for is none. Zrzur gives no address at all; there the list of servers decides.
+     * does not vouch for is none. Where a provider vouches for no address at all, the list of domains is for new accounts only.
      */
     public static function mayLink(Provider $provider, Identity $identity): void
     {
         self::serversMayJoin($provider, $identity);
-        if ($provider->kind !== 'zrzur') {
+        if ($provider->vouches()) {
             self::domainMayJoin($provider, (string) $identity->verifiedEmail());
         }
     }
@@ -296,9 +296,21 @@ final readonly class People
     /** The first proof is there. The panel now signs in, or asks for its second step. */
     public function enter(Session $session, Provider $provider, Identity $identity, User $user, string $how): bool
     {
+        return $this->begin($session, $user, ['provider' => $provider->id, 'how' => $how, 'identity' => Crypt::encrypt($identity->toArray())]);
+    }
+
+    /** The same with a passkey: the panel still asks for its second step where somebody has switched one on. */
+    public function enterWithPasskey(Session $session, Passkey $passkey): bool
+    {
+        return $this->begin($session, $passkey->user, ['passkey' => $passkey->id]);
+    }
+
+    /** @param array<string, int|string> $proof */
+    private function begin(Session $session, User $user, array $proof): bool
+    {
         // The browser gets a new session, and the old one ends.
         $session->regenerate(true);
-        $session->put(self::PROVEN, ['provider' => $provider->id, 'user' => $user->id, 'how' => $how, 'since' => time(), 'token' => null, 'identity' => Crypt::encrypt($identity->toArray())]);
+        $session->put(self::PROVEN, $proof + ['user' => $user->id, 'since' => time(), 'token' => null]);
         $done = false;
         try {
             $done = $this->logins->complete($user)->complete;
@@ -311,7 +323,7 @@ final readonly class People
         return $done;
     }
 
-    /** The panel signed somebody in, by whatever way. Was it the person who came through a provider? */
+    /** The panel signed somebody in, by whatever way. Was it the person who came through a provider or with a passkey? */
     public static function entered(User $user): void
     {
         $session = request()->hasSession() ? request()->session() : null;
@@ -322,6 +334,16 @@ final readonly class People
         }
         $token = request()->input('confirmation_token');
         if ($proven['token'] !== null && (! is_string($token) || ! hash_equals($proven['token'], $token))) {
+            return;
+        }
+        if (isset($proven['passkey'])) {
+            $passkey = Passkey::query()->where('user_id', $user->id)->find($proven['passkey']);
+            if ($passkey !== null) {
+                $passkey->update(['last_used_at' => now()]);
+                $session->put(self::FRESH, time());
+                Activity::event('signin:passkey.login')->withRequestMetadata()->subject($user)->actor($user)->property(['name' => $passkey->name])->log();
+            }
+
             return;
         }
         $provider = Provider::query()->find($proven['provider']);
@@ -341,7 +363,7 @@ final readonly class People
         Activity::event('signin:login')->withRequestMetadata()->subject($user)->actor($user)->property(['provider' => $provider->label, 'name' => self::called($identity)])->log();
     }
 
-    /** Did this person come in through a provider a moment ago? Then we need no password to believe them. */
+    /** Did this person come in through a provider or with a passkey a moment ago? Then we need no password to believe them. */
     public static function isFresh(Session $session): bool
     {
         return Auth::check() && (int) $session->get(self::FRESH, 0) > time() - 900;
@@ -360,8 +382,29 @@ final readonly class People
     {
         $first = DB::table('signin_accounts')->where('user_id', $user->id)->value('password_print');
 
-        return self::hasPassword($user) && Link::query()->where('user_id', $user->id)->whereNotNull('password_print')
-            ->whereNotIn('password_print', array_filter([$first, hash('sha256', $user->password)]))->exists();
+        return self::hasPassword($user) && array_any([Link::class, Passkey::class], fn (string $ways): bool => $ways::query()->where('user_id', $user->id)->whereNotNull('password_print')
+            ->whereNotIn('password_print', array_filter([$first, hash('sha256', $user->password)]))->exists());
+    }
+
+    /**
+     * Inside a transaction, before a link or a passkey goes: without a password somebody needs another way in. Everything of this person is held,
+     * always in the same order, so that two clicks cannot take the last two ways together.
+     */
+    public static function mustKeepAWay(User $user, ?int $link = null, ?int $passkey = null): void
+    {
+        if (! self::hasOtherWay($user, $link, $passkey, true)) {
+            throw new Problem('last_way', [], 409);
+        }
+    }
+
+    /** Could they still come in without this link or this passkey? What is switched off or made for another address opens nothing. */
+    public static function hasOtherWay(User $user, ?int $link = null, ?int $passkey = null, bool $hold = false): bool
+    {
+        $links = Link::query()->with('provider')->where('user_id', $user->id)->orderBy('id')->when($hold, fn ($query) => $query->lockForUpdate())->get();
+        $passkeys = Passkey::query()->where('user_id', $user->id)->orderBy('id')->when($hold, fn ($query) => $query->lockForUpdate())->get();
+
+        return self::hasPassword($user) || $links->contains(fn (Link $one): bool => $one->id !== $link && $one->provider->enabled)
+            || (Settings::passkeys() && $passkeys->contains(fn (Passkey $one): bool => $one->id !== $passkey && $one->worksHere()));
     }
 
     /**
@@ -371,6 +414,7 @@ final readonly class People
     public static function forget(User $user): void
     {
         rescue(fn () => Link::query()->where('user_id', $user->id)->get()->each(fn (Link $link) => rescue(fn () => Gone::remember($link, 'deleted'), fn () => rescue(fn () => $link->delete()))));
+        rescue(fn () => DB::table('signin_passkeys')->where('user_id', $user->id)->delete());
         rescue(fn () => DB::table('signin_accounts')->where('user_id', $user->id)->delete());
         rescue(fn () => DB::table('signin_proven')->where('user_id', $user->id)->delete());
     }

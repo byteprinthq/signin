@@ -51,7 +51,7 @@ final class Attempts
     /** A path inside this panel, or the start page. */
     public static function path(mixed $path): string
     {
-        $good = is_string($path) && strlen($path) <= 2000 && preg_match('#^/(?![/\\\\])[^\\\\\x00-\x20\x7f]*$#', $path) === 1
+        $good = is_string($path) && strlen($path) <= 2000 && preg_match('#^/(?![/\\\\])[^\\\\\x00-\x20\x7f]*$#D', $path) === 1
             && preg_match('#^/(auth|extensions)(/|$|\?)#i', $path) !== 1;
 
         return $good ? $path : '/';
@@ -67,7 +67,8 @@ final class Attempts
         return self::plain(random_bytes(32));
     }
 
-    private static function plain(string $bytes): string
+    /** Bytes as text that fits into addresses (base64url). */
+    public static function plain(string $bytes): string
     {
         return rtrim(strtr(base64_encode($bytes), '+/', '-_'), '=');
     }

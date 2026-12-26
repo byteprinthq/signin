@@ -15,4 +15,8 @@ return [
     'confirm_subject' => 'Confirmez une nouvelle façon de vous connecter à :panel',
     'confirm_text' => 'Quelqu’un se connecte à :panel avec :provider et veut le lier à votre compte. Saisissez-y ce code avec votre mot de passe de :panel :',
     'confirm_end' => 'Il est valable 15 minutes. Si ce n’était pas vous, ne faites rien et ne donnez ce code à personne.',
+    'passkey_subject' => 'Une clé d’accès peut maintenant ouvrir votre compte',
+    'passkey_text' => 'Une clé d’accès a été ajoutée à votre compte sur :panel. Quiconque peut déverrouiller l’appareil où elle se trouve peut se connecter à votre place.',
+    'passkey_button' => 'Voir mon compte',
+    'passkey_end' => 'Si ce n’était pas vous, retirez-la et changez votre mot de passe.',
 ];
